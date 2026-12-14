@@ -18,16 +18,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare Gradle wrapper, SDK licenses, and debug keystore
         run: |
           chmod +x ./gradlew
-          SDK_MANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDK_MANAGER" ]; then
-            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
-          fi
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d -i debug.keystore.base64 > debug.keystore
           fi
@@ -53,8 +53,9 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -o pipefail
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d -i > "$KEYSTORE_PATH"
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease --no-daemon --console=plain 2>&1 | tee gradle-build.log
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/Manobotar_Sebay_Release.apk
           rm -f "$KEYSTORE_PATH"
@@ -62,12 +63,13 @@ jobs:
       - name: Build Installable Debug APK
         if: steps.check_signing.outputs.mode == 'debug'
         run: |
-          ./gradlew :app:assembleDebug --no-daemon
+          set -o pipefail
+          ./gradlew :app:assembleDebug --no-daemon --console=plain 2>&1 | tee gradle-build.log
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/Manobotar_Sebay_Debug.apk
 
       - name: Upload Release APK Artifact
-        if: steps.check_signing.outputs.mode == 'release'
+        if: success() && steps.check_signing.outputs.mode == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: Manobotar_Sebay_Release
@@ -75,15 +77,15 @@ jobs:
           retention-days: 30
 
       - name: Upload Debug APK Artifact
-        if: steps.check_signing.outputs.mode == 'debug'
+        if: success() && steps.check_signing.outputs.mode == 'debug'
         uses: actions/upload-artifact@v4
         with:
           name: Manobotar_Sebay_Debug
           path: dist/Manobotar_Sebay_Debug.apk
           retention-days: 30
 
-      - name: Build Summary
-        if: always()
+      - name: Build Summary (Success)
+        if: success()
         run: |
           if [ "${{ steps.check_signing.outputs.mode }}" = "release" ]; then
             printf '%s\n' \
@@ -99,3 +101,14 @@ jobs:
               "- STORE_PASSWORD" \
               "- KEY_PASSWORD" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Build Summary (Failure Diagnostics)
+        if: failure()
+        run: |
+          printf '%s\n' "### Build Failed - Error Details" '```text' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f gradle-build.log ]; then
+            tail -n 60 gradle-build.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "gradle-build.log not created (failed before Gradle started)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
