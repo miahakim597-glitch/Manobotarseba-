@@ -21,10 +21,19 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Gradle wrapper, SDK licenses, and debug keystore
+      - name: Prepare Google Services, Gradle wrapper, SDK licenses, and debug keystore
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d -i > app/google-services.json
+            fi
+          fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing from the GitHub repository! Please push/sync app/google-services.json so Firebase works."
+            echo "::error::app/google-services.json is missing from the GitHub repository! Add a GitHub Repository Secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json."
             exit 1
           fi
           chmod +x ./gradlew
@@ -121,7 +130,7 @@ jobs:
         run: |
           printf '%s\n' "### Build Failed - Error Details" '```text' >> "$GITHUB_STEP_SUMMARY"
           if [ ! -f app/google-services.json ]; then
-            echo "ERROR: app/google-services.json is missing from the GitHub repository!" >> "$GITHUB_STEP_SUMMARY"
+            echo "ERROR: app/google-services.json is missing! Add GitHub Secret GOOGLE_SERVICES_JSON (paste contents of app/google-services.json) in Settings -> Secrets and variables -> Actions." >> "$GITHUB_STEP_SUMMARY"
           elif [ -f gradle-build.log ]; then
             tail -n 80 gradle-build.log >> "$GITHUB_STEP_SUMMARY"
           else
