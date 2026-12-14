@@ -23,6 +23,10 @@ jobs:
 
       - name: Prepare Gradle wrapper, SDK licenses, and debug keystore
         run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing from the GitHub repository! Please push/sync app/google-services.json so Firebase works."
+            exit 1
+          fi
           chmod +x ./gradlew
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "$SDK_DIR/licenses" || true
@@ -116,7 +120,9 @@ jobs:
         if: failure()
         run: |
           printf '%s\n' "### Build Failed - Error Details" '```text' >> "$GITHUB_STEP_SUMMARY"
-          if [ -f gradle-build.log ]; then
+          if [ ! -f app/google-services.json ]; then
+            echo "ERROR: app/google-services.json is missing from the GitHub repository!" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f gradle-build.log ]; then
             tail -n 80 gradle-build.log >> "$GITHUB_STEP_SUMMARY"
           else
             echo "gradle-build.log not created (failed before Gradle started)." >> "$GITHUB_STEP_SUMMARY"

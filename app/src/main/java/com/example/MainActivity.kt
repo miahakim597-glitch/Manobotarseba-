@@ -13,11 +13,16 @@ import com.example.core.AppPreferences
 import com.example.core.LocalAppLanguage
 import com.example.ui.AppRoot
 import com.example.ui.theme.ManobotarSebaTheme
+import com.google.firebase.FirebaseApp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AppPreferences.init(applicationContext)
+        if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(applicationContext) }
+        }
         setContent {
             val isDark by AppPreferences.isDarkMode.collectAsStateWithLifecycle()
             val language by AppPreferences.language.collectAsStateWithLifecycle()

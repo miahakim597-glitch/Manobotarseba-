@@ -98,6 +98,7 @@ import com.example.ui.screens.admin.AdminDashboardScreen
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.MainUserViewModel
+import com.google.firebase.FirebaseApp
 
 object AppRoutes {
     const val ROUTE_HOME = "home"
@@ -131,6 +132,38 @@ private val MAIN_TABS = listOf(
 
 @Composable
 fun AppRoot() {
+    val context = LocalContext.current
+    val firebaseReady = remember(context) {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(context) }.getOrNull() != null
+        } else {
+            true
+        }
+    }
+    if (!firebaseReady) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            BengaliEmptyState(
+                icon = Icons.Outlined.Block,
+                title = tr(
+                    "সার্ভার কনফিগারেশন পাওয়া যায়নি",
+                    "Firebase Configuration Missing"
+                ),
+                subtitle = tr(
+                    "এই অ্যাপ বিল্ডে google-services.json সংযুক্ত নেই। অনুগ্রহ করে সঠিকভাবে কনফিগার করা APK ইনস্টল করুন।",
+                    "google-services.json is missing from this build. Please install a properly configured APK."
+                )
+            )
+        }
+        return
+    }
+
     var splashDone by remember { mutableStateOf(false) }
     val authViewModel: AuthViewModel = viewModel()
     val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
