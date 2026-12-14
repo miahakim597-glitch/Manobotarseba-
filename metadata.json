@@ -1,0 +1,6 @@
+{
+  "name": "মানবতার সেবায়",
+  "description": "কুমিল্লা সেবামূলক সংগঠন — মানুষের পাশে, মানবতার জন্য। সামাজিক কল্যাণ, রক্তদান, ত্রাণ, কার্যক্রম, আর্থিক হিসাব ও সদস্য যোগাযোগ অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

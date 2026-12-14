@@ -1,0 +1,542 @@
+package com.example.data.repository
+
+import com.example.core.AppConstants
+import com.example.core.OperationType
+import com.example.core.handleFirestoreError
+import com.example.data.model.AppNotification
+import com.example.data.model.BloodDonor
+import com.example.data.model.BloodRequest
+import com.example.data.model.EmergencyHelpline
+import com.example.data.model.HumanitarianActivity
+import com.example.data.model.JoinApplication
+import com.example.data.model.MemberDirectoryEntry
+import com.example.data.model.NoticeItem
+import com.example.data.model.OrganizationConfig
+import com.example.data.model.ServiceCategory
+import com.example.data.model.ServiceRequest
+import com.example.data.model.filterNonNullMap
+import com.example.data.model.serverTs
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class OrganizationRepository(
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private fun requireUid(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("ব্যবহারকারী লগইন করা নেই।")
+
+    private inline fun <reified T> observeOrgCollection(
+        collection: String,
+        crossinline queryBuilder: (Query) -> Query = {
+            it.whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+        },
+        crossinline postSort: (List<T>) -> List<T> = { it }
+    ): Flow<List<T>> = flow {
+        val uid = requireUid()
+        emitAll(
+            queryBuilder(db.collection(collection))
+                .snapshots()
+                .map { snapshot ->
+                    val items = snapshot.toObjects(
+                        T::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    postSort(items)
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val exToLog = fsError ?: (error as? Exception)
+                    if (exToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exToLog, OperationType.LIST, collection)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    private inline fun <reified T> observePublicOrgCollection(
+        collection: String,
+        crossinline queryBuilder: (Query) -> Query = {
+            it.whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+        },
+        crossinline postSort: (List<T>) -> List<T> = { it }
+    ): Flow<List<T>> = flow {
+        emitAll(
+            queryBuilder(db.collection(collection))
+                .snapshots()
+                .map { snapshot ->
+                    val items = snapshot.toObjects(
+                        T::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    postSort(items)
+                }
+                .catch { error ->
+                    val fsError = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val exToLog = fsError ?: (error as? Exception)
+                    if (exToLog != null) {
+                        handleFirestoreError(exToLog, OperationType.LIST, collection)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeServices(): Flow<List<ServiceCategory>> =
+        observePublicOrgCollection<ServiceCategory>(
+            collection = "service_categories",
+            postSort = { list -> list.sortedBy { it.sortOrder } }
+        )
+
+    fun observeMyServiceRequests(uid: String): Flow<List<ServiceRequest>> =
+        observeOrgCollection<ServiceRequest>(
+            collection = "service_requests",
+            queryBuilder = { it.whereEqualTo("requesterUid", uid) },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeAllServiceRequests(): Flow<List<ServiceRequest>> =
+        observeOrgCollection<ServiceRequest>(
+            collection = "service_requests",
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeBloodDonors(): Flow<List<BloodDonor>> =
+        observeOrgCollection<BloodDonor>(
+            collection = "blood_donors",
+            postSort = { list -> list.sortedBy { it.donorName } }
+        )
+
+    fun observeBloodRequests(): Flow<List<BloodRequest>> =
+        observeOrgCollection<BloodRequest>(
+            collection = "blood_requests",
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeActivities(): Flow<List<HumanitarianActivity>> =
+        observePublicOrgCollection<HumanitarianActivity>(
+            collection = "activities",
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeNotices(): Flow<List<NoticeItem>> =
+        observePublicOrgCollection<NoticeItem>(
+            collection = "notices",
+            postSort = { list ->
+                list.sortedWith(
+                    compareByDescending<NoticeItem> { it.pinned }
+                        .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                )
+            }
+        )
+
+    fun observeMemberDirectory(): Flow<List<MemberDirectoryEntry>> =
+        observeOrgCollection<MemberDirectoryEntry>(
+            collection = "member_directory",
+            postSort = { list -> list.sortedBy { it.name } }
+        )
+
+    fun observeHelplines(): Flow<List<EmergencyHelpline>> =
+        observePublicOrgCollection<EmergencyHelpline>(
+            collection = "emergency_helplines",
+            postSort = { list -> list.sortedWith(compareBy<EmergencyHelpline> { it.category }.thenBy { it.title }) }
+        )
+
+    fun observeMyJoinApplications(uid: String): Flow<List<JoinApplication>> =
+        observeOrgCollection<JoinApplication>(
+            collection = "join_applications",
+            queryBuilder = { it.whereEqualTo("applicantUid", uid) },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeNotifications(uid: String): Flow<List<AppNotification>> =
+        observeOrgCollection<AppNotification>(
+            collection = "notifications",
+            queryBuilder = {
+                it.whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+                    .whereIn("targetUid", listOf(uid, "all_members"))
+            },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observePublicBroadcastNotifications(): Flow<List<AppNotification>> =
+        observePublicOrgCollection<AppNotification>(
+            collection = "notifications",
+            queryBuilder = {
+                it.whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+                    .whereEqualTo("targetUid", "all_members")
+            },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeBroadcastReadIds(uid: String): Flow<Set<String>> = flow {
+        require(uid.isNotBlank())
+        val path = "users/$uid/read_notifications"
+        emitAll(
+            db.collection("users").document(uid).collection("read_notifications")
+                .snapshots()
+                .map { snapshot -> snapshot.documents.map { it.id }.toSet() }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val exToLog = fsError ?: (error as? Exception)
+                    if (exToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeOrgConfig(): Flow<OrganizationConfig> = flow {
+        val uid = requireUid()
+        val path = "organizations/${AppConstants.ORGANIZATION_ID}"
+        emitAll(
+            db.document(path).snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(
+                            OrganizationConfig::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: OrganizationConfig(id = AppConstants.ORGANIZATION_ID)
+                    } else {
+                        OrganizationConfig(id = AppConstants.ORGANIZATION_ID)
+                    }
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val exToLog = fsError ?: (error as? Exception)
+                    if (exToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // --- USER & ADMIN MUTATIONS ---
+
+    suspend fun submitServiceRequest(
+        requesterName: String,
+        serviceCategoryId: String,
+        serviceTitle: String,
+        details: String,
+        location: String,
+        contactPhone: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            val ref = db.collection("service_requests").document()
+            val data = filterNonNullMap(
+                "requesterUid" to uid,
+                "requesterName" to requesterName.trim(),
+                "serviceCategoryId" to serviceCategoryId.ifBlank { null },
+                "serviceTitle" to serviceTitle.trim(),
+                "details" to details.trim(),
+                "location" to location.trim(),
+                "contactPhone" to contactPhone.trim(),
+                "status" to "pending",
+                "organizationId" to AppConstants.ORGANIZATION_ID,
+                "createdAt" to serverTs(),
+                "updatedAt" to serverTs()
+            )
+            ref.set(data).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "service_requests")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateServiceRequestStatus(requestId: String, newStatus: String): Result<Unit> {
+        val path = "service_requests/$requestId"
+        return try {
+            val uid = requireUid()
+            val snap = db.document(path).get().await()
+            val requesterUid = snap.getString("requesterUid").orEmpty()
+            val serviceTitle = snap.getString("serviceTitle").orEmpty()
+            db.document(path).update(
+                mapOf("status" to newStatus, "updatedAt" to serverTs())
+            ).await()
+            if (requesterUid.isNotBlank()) {
+                createNotification(
+                    targetUid = requesterUid,
+                    senderUid = uid,
+                    title = "সেবার অনুরোধ আপডেট",
+                    body = "$serviceTitle এর অনুরোধের অবস্থা: $newStatus",
+                    type = "service_update",
+                    referenceId = requestId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveBloodDonor(
+        donorId: String?,
+        donorName: String,
+        photoURL: String,
+        bloodGroup: String,
+        phone: String,
+        donationCount: Long,
+        lastDonation: String,
+        availability: String
+    ): Result<Unit> {
+        val isNew = donorId.isNullOrBlank()
+        val ref = if (isNew) db.collection("blood_donors").document()
+        else db.collection("blood_donors").document(donorId!!)
+        return try {
+            val uid = requireUid()
+            if (isNew) {
+                val payload = filterNonNullMap(
+                    "donorName" to donorName.trim(),
+                    "photoURL" to photoURL.trim().ifBlank { null },
+                    "bloodGroup" to bloodGroup,
+                    "phone" to phone.trim(),
+                    "donationCount" to donationCount,
+                    "lastDonation" to lastDonation.trim().ifBlank { null },
+                    "availability" to availability,
+                    "userId" to uid,
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "createdAt" to serverTs(),
+                    "updatedAt" to serverTs()
+                )
+                ref.set(payload).await()
+            } else {
+                val updates = filterNonNullMap(
+                    "donorName" to donorName.trim(),
+                    "photoURL" to photoURL.trim().ifBlank { null },
+                    "bloodGroup" to bloodGroup,
+                    "phone" to phone.trim(),
+                    "donationCount" to donationCount,
+                    "lastDonation" to lastDonation.trim().ifBlank { null },
+                    "availability" to availability,
+                    "updatedAt" to serverTs()
+                )
+                ref.update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBloodDonor(donorId: String): Result<Unit> {
+        val path = "blood_donors/$donorId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveBloodRequest(
+        requestId: String?,
+        patientName: String,
+        bloodGroup: String,
+        hospital: String,
+        location: String,
+        requiredDate: String,
+        units: Long,
+        contact: String,
+        urgency: String,
+        status: String = "open"
+    ): Result<Unit> {
+        val isNew = requestId.isNullOrBlank()
+        val ref = if (isNew) db.collection("blood_requests").document()
+        else db.collection("blood_requests").document(requestId!!)
+        return try {
+            val uid = requireUid()
+            if (isNew) {
+                val payload = mapOf(
+                    "patientName" to patientName.trim(),
+                    "bloodGroup" to bloodGroup,
+                    "hospital" to hospital.trim(),
+                    "location" to location.trim(),
+                    "requiredDate" to requiredDate.trim(),
+                    "units" to units,
+                    "contact" to contact.trim(),
+                    "urgency" to urgency,
+                    "status" to status,
+                    "requesterUid" to uid,
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "createdAt" to serverTs(),
+                    "updatedAt" to serverTs()
+                )
+                ref.set(payload).await()
+                createNotification(
+                    targetUid = "all_members",
+                    senderUid = uid,
+                    title = "জরুরি রক্তের প্রয়োজন ($bloodGroup)",
+                    body = "$patientName — $hospital, $location (${units} ব্যাগ)",
+                    type = "blood_request",
+                    referenceId = ref.id
+                )
+            } else {
+                val updates = mapOf(
+                    "patientName" to patientName.trim(),
+                    "bloodGroup" to bloodGroup,
+                    "hospital" to hospital.trim(),
+                    "location" to location.trim(),
+                    "requiredDate" to requiredDate.trim(),
+                    "units" to units,
+                    "contact" to contact.trim(),
+                    "urgency" to urgency,
+                    "status" to status,
+                    "updatedAt" to serverTs()
+                )
+                ref.update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBloodRequestStatus(requestId: String, status: String): Result<Unit> {
+        val path = "blood_requests/$requestId"
+        return try {
+            requireUid()
+            db.document(path).update(mapOf("status" to status, "updatedAt" to serverTs())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(notification: AppNotification): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            if (notification.targetUid == "all_members") {
+                db.collection("users").document(uid)
+                    .collection("read_notifications").document(notification.id)
+                    .set(mapOf("readAt" to serverTs())).await()
+            } else {
+                db.collection("notifications").document(notification.id)
+                    .update("read", true).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "notifications/${notification.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createNotification(
+        targetUid: String,
+        senderUid: String,
+        title: String,
+        body: String,
+        type: String,
+        referenceId: String = ""
+    ) {
+        try {
+            val ref = db.collection("notifications").document()
+            val data = filterNonNullMap(
+                "targetUid" to targetUid,
+                "senderUid" to senderUid,
+                "title" to title.take(150),
+                "body" to body.take(500),
+                "type" to type,
+                "referenceId" to referenceId.ifBlank { null },
+                "read" to false,
+                "organizationId" to AppConstants.ORGANIZATION_ID,
+                "createdAt" to serverTs()
+            )
+            ref.set(data).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "notifications")
+        }
+    }
+
+    suspend fun submitJoinApplication(
+        applicantName: String,
+        phone: String,
+        email: String,
+        bloodGroup: String,
+        address: String,
+        applyType: String,
+        skills: String,
+        availability: String,
+        reason: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            val ref = db.collection("join_applications").document()
+            val data = filterNonNullMap(
+                "applicantUid" to uid,
+                "applicantName" to applicantName.trim(),
+                "phone" to phone.trim(),
+                "email" to email.trim().ifBlank { null },
+                "bloodGroup" to bloodGroup.trim(),
+                "address" to address.trim().ifBlank { null },
+                "applyType" to if (applyType == "member") "member" else "volunteer",
+                "skills" to skills.trim().ifBlank { null },
+                "availability" to availability.trim().ifBlank { null },
+                "reason" to reason.trim().ifBlank { null },
+                "status" to "pending",
+                "organizationId" to AppConstants.ORGANIZATION_ID,
+                "createdAt" to serverTs(),
+                "updatedAt" to serverTs()
+            )
+            ref.set(data).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "join_applications")
+            Result.failure(e)
+        }
+    }
+}

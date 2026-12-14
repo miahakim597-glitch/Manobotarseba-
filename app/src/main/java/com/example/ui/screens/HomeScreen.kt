@@ -1,0 +1,525 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Bloodtype
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.VolunteerActivism
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.AppConstants
+import com.example.core.QrAndPdfGenerator
+import com.example.core.UiState
+import com.example.core.tr
+import com.example.data.model.BloodRequest
+import com.example.data.model.HumanitarianActivity
+import com.example.data.model.NoticeItem
+import com.example.data.model.UserProfile
+import com.example.ui.components.AnimatedOutlinedButton
+import com.example.ui.components.BengaliEmptyState
+import com.example.ui.components.EmbossedCard
+import com.example.ui.components.StatusPill
+
+@Composable
+fun HomeScreen(
+    isLoggedIn: Boolean,
+    userProfile: UserProfile?,
+    bloodRequestsState: UiState<List<BloodRequest>>,
+    activitiesState: UiState<List<HumanitarianActivity>>,
+    noticesState: UiState<List<NoticeItem>>,
+    onOpenLogin: () -> Unit,
+    onOpenServices: () -> Unit,
+    onOpenBloodDonation: () -> Unit,
+    onOpenActivities: () -> Unit,
+    onOpenNotices: () -> Unit,
+    onOpenMessages: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenHelplines: () -> Unit,
+    onOpenJoinApply: () -> Unit,
+    onOpenAdminPanel: () -> Unit
+) {
+    val context = LocalContext.current
+    val bg = MaterialTheme.colorScheme.background
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            EmbossedCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        modifier = Modifier.size(64.dp),
+                        shape = CircleShape,
+                        color = Color.White,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shadowElevation = 3.dp
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.org_logo),
+                            contentDescription = stringResource(id = R.string.org_logo_desc),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.padding(3.dp).clip(CircleShape)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr(AppConstants.APP_TITLE, "Manobotar Seba"),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = onSurface
+                        )
+                        Text(
+                            text = tr(AppConstants.ORGANIZATION_NAME, "Cumilla Social Welfare Org."),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = primary
+                        )
+                        Text(
+                            text = tr(AppConstants.TAGLINE, "Beside People, For Humanity"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = onSurfaceVariant
+                        )
+                    }
+                }
+                if (userProfile != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("স্বাগতম, ${userProfile.name}", "Welcome, ${userProfile.name}"),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = userProfile.position.ifBlank { tr("সাধারণ সদস্য", "General Member") },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = onSurfaceVariant
+                            )
+                        }
+                        StatusPill(
+                            label = when {
+                                userProfile.isSuperAdmin -> tr("সুপার অ্যাডমিন", "Super Admin")
+                                userProfile.isAdminOrAbove -> tr("অ্যাডমিন", "Admin")
+                                else -> tr("সদস্য", "Member")
+                            },
+                            color = if (userProfile.isAdminOrAbove) secondary else primary
+                        )
+                    }
+                    if (userProfile.isAdminOrAbove) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        AnimatedOutlinedButton(
+                            text = tr("অ্যাডমিন প্যানেল পরিচালনা করুন", "Open Admin Panel"),
+                            onClick = onOpenAdminPanel,
+                            icon = Icons.Outlined.AdminPanelSettings,
+                            accentColor = secondary,
+                            filledTint = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_open_admin_btn"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Actions Grid
+        item {
+            Text(
+                text = tr("দ্রুত প্রবেশ", "Quick Access"),
+                style = MaterialTheme.typography.titleMedium,
+                color = onSurface
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HomeQuickTile(
+                    title = tr("রক্তদান সেবা", "Blood Donation"),
+                    subtitle = tr("ডোনার ও অনুরোধ", "Donors & Requests"),
+                    icon = Icons.Outlined.Bloodtype,
+                    accent = tertiary,
+                    onClick = onOpenBloodDonation,
+                    modifier = Modifier.weight(1f)
+                )
+                HomeQuickTile(
+                    title = tr("সেবাসমূহ", "Services"),
+                    subtitle = tr("মানবিক সহায়তা", "Humanitarian Aid"),
+                    icon = Icons.Outlined.MedicalServices,
+                    accent = primary,
+                    onClick = onOpenServices,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HomeQuickTile(
+                    title = tr("অভ্যন্তরীণ বার্তা", "Messages"),
+                    subtitle = tr("সদস্যদের সাথে চ্যাট", "Chat with members"),
+                    icon = Icons.AutoMirrored.Outlined.Chat,
+                    accent = secondary,
+                    onClick = onOpenMessages,
+                    modifier = Modifier.weight(1f)
+                )
+                HomeQuickTile(
+                    title = tr("আমার প্রোফাইল ও চাঁদা", "Profile & Dues"),
+                    subtitle = tr("QR আইডি ও হিসাব", "QR ID & Theme"),
+                    icon = Icons.Outlined.Payments,
+                    accent = primary,
+                    onClick = onOpenProfile,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HomeQuickTile(
+                    title = tr("জরুরি হেল্পলাইন", "Emergency Helplines"),
+                    subtitle = tr("১-ট্যাপে কল করুন", "1-Tap Dial"),
+                    icon = Icons.Outlined.SupportAgent,
+                    accent = tertiary,
+                    onClick = onOpenHelplines,
+                    modifier = Modifier.weight(1f)
+                )
+                HomeQuickTile(
+                    title = tr("স্বেচ্ছাসেবক আবেদন", "Volunteer Apply"),
+                    subtitle = tr("সদস্য / স্বেচ্ছাসেবক ফরম", "Join Application"),
+                    icon = Icons.Outlined.PersonAdd,
+                    accent = secondary,
+                    onClick = onOpenJoinApply,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Active Blood Requests (Real Firestore Data Only)
+        item {
+            SectionHeaderRow(
+                title = tr("জরুরি রক্তের অনুরোধ", "Urgent Blood Requests"),
+                actionLabel = tr("সব দেখুন", "View All"),
+                onAction = onOpenBloodDonation
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (!isLoggedIn) {
+                BengaliEmptyState(
+                    icon = Icons.Outlined.Bloodtype,
+                    title = tr("সদস্য হলে জরুরি রক্তের অনুরোধ দেখুন", "Sign in to View Blood Requests"),
+                    subtitle = tr(
+                        "রক্তদাতার তালিকা ও জরুরি রক্তের অনুরোধ দেখতে বা যোগ করতে লগইন অথবা নিবন্ধন করুন।",
+                        "Sign in or register to view blood donors and emergency blood requests."
+                    ),
+                    actionLabel = tr("লগইন / নিবন্ধন করুন", "Sign In / Register"),
+                    onAction = onOpenLogin
+                )
+            } else when (bloodRequestsState) {
+                is UiState.Loading -> Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                    CircularProgressIndicator(color = tertiary, modifier = Modifier.size(24.dp))
+                }
+                is UiState.Error -> Text(bloodRequestsState.message, color = tertiary, style = MaterialTheme.typography.bodySmall)
+                is UiState.Success -> {
+                    val openRequests = bloodRequestsState.data.filter { it.status == "open" }.take(3)
+                    if (openRequests.isEmpty()) {
+                        BengaliEmptyState(
+                            icon = Icons.Outlined.Bloodtype,
+                            title = tr("বর্তমানে কোনো রক্তের অনুরোধ নেই", "No Open Blood Requests"),
+                            subtitle = tr("রক্তের প্রয়োজন হলে রক্তদান বিভাগ থেকে নতুন অনুরোধ যোগ করুন।", "Add a request from Blood Donation section if needed.")
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            openRequests.forEach { req ->
+                                EmbossedCard(onClick = onOpenBloodDonation) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${req.patientName} (${req.bloodGroup})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatusPill(label = req.bloodGroup, color = tertiary)
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = tr("${req.hospital}, ${req.location} • ${req.units} ব্যাগ", "${req.hospital}, ${req.location} • ${req.units} bag(s)"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { QrAndPdfGenerator.shareBloodRequestText(context, req) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.Share, contentDescription = tr("শেয়ার করুন", "Share"), tint = secondary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Latest Notices
+        item {
+            SectionHeaderRow(
+                title = tr("সাম্প্রতিক নোটিশ ও ইভেন্ট", "Recent Notices & Events"),
+                actionLabel = tr("সব দেখুন", "View All"),
+                onAction = onOpenNotices
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            when (noticesState) {
+                is UiState.Loading -> Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                    CircularProgressIndicator(color = primary, modifier = Modifier.size(24.dp))
+                }
+                is UiState.Error -> Text(noticesState.message, color = tertiary, style = MaterialTheme.typography.bodySmall)
+                is UiState.Success -> {
+                    val latest = noticesState.data.take(3)
+                    if (latest.isEmpty()) {
+                        BengaliEmptyState(
+                            icon = Icons.Outlined.Campaign,
+                            title = tr("এখনো কোনো নোটিশ প্রকাশিত হয়নি", "No Notices Published Yet"),
+                            subtitle = tr("সংগঠনের নতুন নোটিশ, মিটিং বা ইভেন্ট এখানে দেখা যাবে।", "Organization notices, meetings, and events will appear here.")
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            latest.forEach { notice ->
+                                EmbossedCard(onClick = onOpenNotices) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = notice.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = onSurface,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        StatusPill(
+                                            label = noticeTypeLabel(notice.type),
+                                            color = secondary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = notice.body,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Latest Activities
+        item {
+            SectionHeaderRow(
+                title = tr("মানবিক কার্যক্রম", "Humanitarian Activities"),
+                actionLabel = tr("সব দেখুন", "View All"),
+                onAction = onOpenActivities
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            when (activitiesState) {
+                is UiState.Loading -> Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                    CircularProgressIndicator(color = primary, modifier = Modifier.size(24.dp))
+                }
+                is UiState.Error -> Text(activitiesState.message, color = tertiary, style = MaterialTheme.typography.bodySmall)
+                is UiState.Success -> {
+                    val latest = activitiesState.data.take(2)
+                    if (latest.isEmpty()) {
+                        BengaliEmptyState(
+                            icon = Icons.Outlined.VolunteerActivism,
+                            title = tr("এখনো কোনো কার্যক্রম যুক্ত হয়নি", "No Activities Added Yet"),
+                            subtitle = tr("চলমান ও সম্পন্ন মানবিক কার্যক্রমসমূহ এখানে প্রদর্শিত হবে।", "Ongoing and completed humanitarian work will appear here.")
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            latest.forEach { act ->
+                                EmbossedCard(onClick = onOpenActivities) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = act.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = onSurface,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        StatusPill(
+                                            label = if (act.status == "completed") tr("সম্পন্ন", "Completed") else tr("চলমান", "Ongoing"),
+                                            color = if (act.status == "completed") primary else secondary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "${act.location} • ${act.date}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    EmbossedCard(
+        modifier = modifier,
+        onClick = onClick
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = accent.copy(alpha = 0.14f)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SectionHeaderRow(
+    title: String,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        TextButton(onClick = onAction) {
+            Text(text = actionLabel, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+fun noticeTypeLabel(type: String): String = when (type) {
+    "announcement" -> "ঘোষণা"
+    "meeting" -> "মিটিং"
+    "event" -> "ইভেন্ট"
+    "activity_update" -> "কার্যক্রম আপডেট"
+    else -> "নোটিশ"
+}

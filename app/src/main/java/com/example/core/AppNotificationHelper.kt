@@ -1,0 +1,140 @@
+package com.example.core
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+
+object AppNotificationHelper {
+    private const val CHANNEL_ID = "manobotar_seba_alerts"
+    private const val CHANNEL_NAME = "মানবতার সেবা বিজ্ঞপ্তি"
+    private const val CHANNEL_DESC = "নতুন নোটিশ, রক্তের অনুরোধ, কার্যক্রম, বার্তা ও পেমেন্ট আপডেট"
+
+    private const val PREFS_NAME = "manobotar_seba_notif_prefs"
+    private const val KEY_ENABLED = "notifications_enabled"
+    private const val KEY_PROMPTED = "notification_permission_prompted"
+    private const val KEY_DELIVERED_IDS = "delivered_notification_ids"
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = CHANNEL_DESC
+                    enableVibration(true)
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    fun hasSystemPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
+
+    fun isEnabledInApp(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_ENABLED, true)
+    }
+
+    fun setEnabledInApp(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ENABLED, enabled)
+            .apply()
+    }
+
+    fun wasPermissionPrompted(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PROMPTED, false)
+    }
+
+    fun markPermissionPrompted(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PROMPTED, true)
+            .apply()
+    }
+
+    fun isAlreadyDelivered(context: Context, notificationId: String): Boolean {
+        val set = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_DELIVERED_IDS, emptySet())
+            ?: emptySet()
+        return set.contains(notificationId)
+    }
+
+    fun markDelivered(context: Context, notificationIds: Collection<String>) {
+        if (notificationIds.isEmpty()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getStringSet(KEY_DELIVERED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        existing.addAll(notificationIds)
+        // Keep bounded history to prevent SharedPreferences bloat
+        val bounded = if (existing.size > 200) existing.toList().takeLast(200).toSet() else existing
+        prefs.edit().putStringSet(KEY_DELIVERED_IDS, bounded).apply()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showSystemNotification(
+        context: Context,
+        notificationId: String,
+        title: String,
+        body: String
+    ) {
+        if (!isEnabledInApp(context) || !hasSystemPermission(context)) return
+        ensureChannel(context)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val largeIcon = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.org_logo)
+        }.getOrNull()
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+
+        NotificationManagerCompat.from(context).notify(notificationId.hashCode(), builder.build())
+        markDelivered(context, listOf(notificationId))
+    }
+}
