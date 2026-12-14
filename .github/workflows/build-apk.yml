@@ -21,11 +21,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Gradle wrapper and debug keystore
+      - name: Prepare Gradle wrapper, SDK licenses, and debug keystore
         run: |
           chmod +x ./gradlew
+          SDK_MANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDK_MANAGER" ]; then
+            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+          fi
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            base64 -d -i debug.keystore.base64 > debug.keystore
           fi
 
       - name: Check Release Signing Secrets
