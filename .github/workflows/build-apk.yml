@@ -33,6 +33,12 @@ jobs:
             fi
           fi
           if [ ! -f app/google-services.json ]; then
+            ALT_GS="$(find app . -maxdepth 1 -name 'google-services*.json' | head -n 1 || true)"
+            if [ -n "$ALT_GS" ]; then
+              cp "$ALT_GS" app/google-services.json
+            fi
+          fi
+          if [ ! -f app/google-services.json ]; then
             echo "::error::app/google-services.json is missing from the GitHub repository! Add a GitHub Repository Secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json."
             exit 1
           fi

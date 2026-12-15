@@ -239,14 +239,6 @@ private fun MainAppShell(
 
     LaunchedEffect(Unit) {
         AppNotificationHelper.ensureChannel(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            notificationsEnabled &&
-            !hasSystemPermission &&
-            !AppNotificationHelper.wasPermissionPrompted(context)
-        ) {
-            AppNotificationHelper.markPermissionPrompted(context)
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
     }
 
     val notifications by userVm.notifications.collectAsStateWithLifecycle()
