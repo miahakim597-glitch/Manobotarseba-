@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "1056378265015",
+    "firebase_url": "https://manobotarseba-69e6e-default-rtdb.firebaseio.com",
+    "project_id": "manobotarseba-69e6e",
+    "storage_bucket": "manobotarseba-69e6e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1056378265015:android:8c5d439c38f764a92bdc32",
+        "android_client_info": {
+          "package_name": "com.mursalin.help"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1056378265015-n8ttm7hh820gobfdhbv40nd90i8e52hd.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC1XW7gh3bCrbkJWEyk45LClZgJJ9EiB6U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1056378265015-n8ttm7hh820gobfdhbv40nd90i8e52hd.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
