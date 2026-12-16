@@ -57,6 +57,16 @@ class MainUserViewModel(
         }
     }
 
+    fun retryProfileSync() {
+        val user = Firebase.auth.currentUser ?: return
+        viewModelScope.launch {
+            val res = authRepo.ensureUserProfileExists(user)
+            res.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
     private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
@@ -331,6 +341,50 @@ class MainUserViewModel(
         viewModelScope.launch {
             val res = orgRepo.updateBloodRequestStatus(requestId, status)
             res.onFailure { _actionStatus.value = it.toBengaliErrorMessage() }
+        }
+    }
+
+    fun sendTargetedBloodAlert(
+        bloodGroup: String,
+        patientName: String,
+        hospital: String,
+        location: String,
+        units: Long,
+        contact: String,
+        referenceId: String = "",
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val allDonors = (bloodDonors.value as? UiState.Success)?.data.orEmpty()
+            val matchingUids = allDonors
+                .filter {
+                    (it.bloodGroup == bloodGroup || it.bloodGroup == "O-") &&
+                        it.availability == "available" &&
+                        it.userId.isNotBlank()
+                }
+                .map { it.userId }
+                .distinct()
+
+            val res = orgRepo.sendTargetedBloodAlert(
+                bloodGroup = bloodGroup,
+                patientName = patientName,
+                hospital = hospital,
+                location = location,
+                units = units,
+                contact = contact,
+                referenceId = referenceId,
+                matchingDonorUids = matchingUids
+            )
+            res.onSuccess { count ->
+                _actionStatus.value = if (count > 0) {
+                    "$count জন $bloodGroup রক্তদাতার কাছে জরুরি অ্যালার্ট পাঠানো হয়েছে!"
+                } else {
+                    "$bloodGroup রক্তের জরুরি অ্যালার্ট সকল সদস্যের কাছে পাঠানো হয়েছে!"
+                }
+                onDone()
+            }.onFailure {
+                _actionStatus.value = it.toBengaliErrorMessage()
+            }
         }
     }
 

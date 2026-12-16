@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Diversity1
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlusOne
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -47,6 +48,7 @@ import com.example.data.model.Beneficiary
 import com.example.ui.components.AnimatedOutlinedButton
 import com.example.ui.components.BengaliEmptyState
 import com.example.ui.components.EmbossedCard
+import com.example.ui.components.ReliefTokenDialog
 import com.example.ui.components.StatusPill
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,6 +66,7 @@ fun AdminBeneficiariesPane(
     var editingBeneficiary by remember { mutableStateOf<Beneficiary?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var repeatTarget by remember { mutableStateOf<Beneficiary?>(null) }
+    var tokenTarget by remember { mutableStateOf<Beneficiary?>(null) }
 
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -227,9 +230,18 @@ fun AdminBeneficiariesPane(
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            AnimatedOutlinedButton(
+                                text = tr("QR টোকেন", "QR Token"),
+                                onClick = { tokenTarget = b },
+                                icon = Icons.Outlined.QrCode2,
+                                filledTint = true,
+                                accentColor = primary,
+                                modifier = Modifier.weight(1f),
+                                testTag = "beneficiary_qr_token_btn"
+                            )
                             AnimatedOutlinedButton(
                                 text = tr("+১ সহায়তা", "+1 Aid"),
                                 onClick = { repeatTarget = b },
@@ -273,6 +285,13 @@ fun AdminBeneficiariesPane(
                 onRecordRepeatAid(target, aidType, date)
                 repeatTarget = null
             }
+        )
+    }
+
+    tokenTarget?.let { target ->
+        ReliefTokenDialog(
+            beneficiary = target,
+            onDismiss = { tokenTarget = null }
         )
     }
 }

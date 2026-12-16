@@ -368,7 +368,10 @@ fun MessagingHubScreen(
                                 }
                             ) {
                                 Text(entry.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                Text(entry.position.ifBlank { tr("সদস্য", "Member") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                val displayPos = entry.position.trim().takeIf {
+                                    it.isNotBlank() && (entry.role != com.example.core.AppConstants.ROLE_MEMBER || it != "সাধারণ সদস্য")
+                                } ?: tr("সেবাগ্রহীতা", "Service User")
+                                Text(displayPos, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

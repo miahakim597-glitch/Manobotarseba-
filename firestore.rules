@@ -132,6 +132,7 @@ service cloud.firestore {
              data.availability is string && data.availability.size() <= 100 &&
              data.bloodGroup is string && data.bloodGroup.size() <= 10 &&
              isOptionalString(data, 'joiningDate', 40) &&
+             isOptionalString(data, 'address', 300) &&
              data.status in ['active', 'inactive'] &&
              isOptionalString(data, 'linkedUid', 128) &&
              (!('eventsParticipated' in data) || (data.eventsParticipated is int && data.eventsParticipated >= 0 && data.eventsParticipated <= 10000)) &&

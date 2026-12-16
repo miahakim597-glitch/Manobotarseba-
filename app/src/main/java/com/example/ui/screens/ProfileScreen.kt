@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,10 +53,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +98,7 @@ fun ProfileScreen(
     onUpdateProfile: (String, String, String, String, String, () -> Unit) -> Unit,
     onSubmitJoinApplication: (String, String, String, String, String, String, String, String, String, () -> Unit) -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onRetryProfile: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -176,8 +180,56 @@ fun ProfileScreen(
         is UiState.Success -> {
             val profile = userProfileState.data
             if (profile == null) {
-                Box(Modifier.fillMaxSize().background(bg).padding(16.dp), Alignment.Center) {
-                    CircularProgressIndicator(color = primary)
+                var waitTimedOut by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(2000L)
+                    waitTimedOut = true
+                }
+                if (!waitTimedOut) {
+                    Box(Modifier.fillMaxSize().background(bg).padding(16.dp), Alignment.Center) {
+                        CircularProgressIndicator(color = primary)
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(bg)
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        BengaliEmptyState(
+                            icon = Icons.Outlined.Person,
+                            title = tr("প্রোফাইল তথ্য লোড করা যায়নি", "Could Not Load Profile"),
+                            subtitle = tr(
+                                "ইন্টারনেট সংযোগ বা সার্ভার সিঙ্ক বিলম্বের কারণে প্রোফাইল পাওয়া যাচ্ছে না। পুনরায় চেষ্টা করুন অথবা আবার লগইন করুন।",
+                                "Profile data could not be synced right now. Retry loading or sign out and sign back in."
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        AnimatedOutlinedButton(
+                            text = tr("প্রোফাইল পুনরায় লোড করুন", "Reload Profile"),
+                            onClick = {
+                                waitTimedOut = false
+                                onRetryProfile()
+                            },
+                            icon = Icons.Outlined.Refresh,
+                            accentColor = primary,
+                            filledTint = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "profile_retry_btn"
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        AnimatedOutlinedButton(
+                            text = tr("লগআউট করুন", "Sign Out"),
+                            onClick = onSignOut,
+                            icon = Icons.AutoMirrored.Outlined.Logout,
+                            accentColor = errorCol,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "profile_null_signout_btn"
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
@@ -188,6 +240,9 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     item {
+                        val apps = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
+                        val officialPos = profile.officialPosition
+                        val canAccessIdCard = profile.canAccessOfficialIdCard(apps)
                         EmbossedCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (profile.photoURL.isNotBlank()) {
@@ -212,13 +267,18 @@ fun ProfileScreen(
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(profile.name, style = MaterialTheme.typography.titleLarge, color = onSurface)
-                                    Text(profile.position.ifBlank { tr("সাধারণ সদস্য", "General Member") }, style = MaterialTheme.typography.bodyMedium, color = primary)
+                                    Text(
+                                        text = officialPos.ifBlank { tr("সেবাগ্রহীতা (কোনো সাংগঠনিক পদ নেই)", "Service Recipient (No Position)") },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (officialPos.isNotBlank()) primary else onSurfaceVariant
+                                    )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     StatusPill(
                                         label = when {
                                             profile.isSuperAdmin -> tr("সুপার অ্যাডমিন", "Super Admin")
                                             profile.isAdminOrAbove -> tr("অ্যাডমিন", "Admin")
-                                            else -> tr("সাধারণ সদস্য", "Member")
+                                            canAccessIdCard -> tr("সংগঠন সদস্য", "Org Member")
+                                            else -> tr("সেবাগ্রহীতা", "Service Recipient")
                                         },
                                         color = if (profile.isAdminOrAbove) secondary else primary
                                     )
@@ -235,26 +295,31 @@ fun ProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 AnimatedOutlinedButton(
-                                    text = tr("সম্পাদনা", "Edit Profile"),
+                                    text = tr("প্রোফাইল সম্পাদনা", "Edit Profile"),
                                     onClick = { showEditDialog = true },
                                     icon = Icons.Outlined.Edit,
                                     accentColor = primary,
                                     modifier = Modifier.weight(1f)
                                 )
-                                AnimatedOutlinedButton(
-                                    text = tr("ডিজিটাল আইডি", "Digital ID"),
-                                    onClick = { showIdCardDialog = true },
-                                    icon = Icons.Outlined.Badge,
-                                    filledTint = true,
-                                    accentColor = secondary,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                if (canAccessIdCard) {
+                                    AnimatedOutlinedButton(
+                                        text = tr("স্মার্ট আইডি কার্ড", "Smart ID Card"),
+                                        onClick = { showIdCardDialog = true },
+                                        icon = Icons.Outlined.Badge,
+                                        filledTint = true,
+                                        accentColor = secondary,
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "profile_digital_id_btn"
+                                    )
+                                }
                             }
                         }
                     }
 
                     item {
                         val apps = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
+                        val hasPendingApp = apps.any { it.status == "pending" }
+                        val canAccessIdCard = profile.canAccessOfficialIdCard(apps)
                         EmbossedCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -262,10 +327,26 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(tr("সদস্য / স্বেচ্ছাসেবক আবেদন", "Member / Volunteer Application"), style = MaterialTheme.typography.titleSmall, color = onSurface)
+                                    Text(tr("স্বেচ্ছাসেবক / সাংগঠনিক সদস্য আবেদন", "Volunteer / Member Application"), style = MaterialTheme.typography.titleSmall, color = onSurface)
                                     Text(
-                                        if (apps.isEmpty()) tr("সংগঠনের সক্রিয় স্বেচ্ছাসেবক বা সদস্য হতে আবেদন করুন।", "Apply to join as an active member or volunteer.")
-                                        else tr("সর্বশেষ আবেদনের অবস্থা: ${joinStatusLabel(apps.first().status)}", "Latest status: ${joinStatusLabel(apps.first().status)}"),
+                                        when {
+                                            canAccessIdCard -> tr(
+                                                "আপনার পদবী ও নতুন স্মার্ট অফিসিয়াল আইডি কার্ড সক্রিয় আছে।",
+                                                "Your designation and new Smart Official ID Card are active."
+                                            )
+                                            hasPendingApp -> tr(
+                                                "আপনার আবেদন অ্যাডমিন প্যানেলে যাচাইয়ের জন্য পাঠানো হয়েছে। অনুমোদনের পর স্মার্ট আইডি কার্ড পাবেন।",
+                                                "Your application is sent to Admin Panel for review. Smart ID card unlocks after approval."
+                                            )
+                                            apps.isNotEmpty() -> tr(
+                                                "সর্বশেষ আবেদনের অবস্থা: ${joinStatusLabel(apps.first().status)}। সাধারণ ব্যবহারকারীরা শুধু সেবা গ্রহণ করতে পারবেন।",
+                                                "Latest status: ${joinStatusLabel(apps.first().status)}. General users only receive services."
+                                            )
+                                            else -> tr(
+                                                "সাধারণ ব্যবহারকারীদের কোনো পদ বা আইডি কার্ড থাকে না—শুধু সেবা গ্রহণ করতে পারবেন। স্বেচ্ছাসেবক বা সদস্য হতে আবেদন করুন।",
+                                                "General users have no position or ID card—service access only. Apply to become a volunteer or org member."
+                                            )
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = onSurfaceVariant
                                     )
@@ -282,13 +363,26 @@ fun ProfileScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (canAccessIdCard) {
+                                AnimatedOutlinedButton(
+                                    text = tr("অফিসিয়াল স্মার্ট আইডি কার্ড দেখুন", "View Official Smart ID Card"),
+                                    onClick = { showIdCardDialog = true },
+                                    icon = Icons.Outlined.Badge,
+                                    filledTint = true,
+                                    accentColor = primary,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
                             AnimatedOutlinedButton(
-                                text = tr("নতুন আবেদন ফরম পূরণ করুন", "Submit Join Application"),
+                                text = if (hasPendingApp) tr("আবেদন পুনরায় জমা দিন / আপডেট করুন", "Submit Another Application")
+                                else tr("স্বেচ্ছাসেবক / সদস্য হওয়ার আবেদন করুন", "Apply to Join as Volunteer / Member"),
                                 onClick = { showJoinDialog = true },
                                 icon = Icons.Outlined.PersonAdd,
                                 accentColor = secondary,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "profile_apply_join_btn"
                             )
                         }
                     }
@@ -417,16 +511,38 @@ fun ProfileScreen(
                     )
                 }
 
-                if (showIdCardDialog) {
+                val appsForIdCheck = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
+                if (showIdCardDialog && profile.canAccessOfficialIdCard(appsForIdCheck)) {
+                    val approvedApp = appsForIdCheck.firstOrNull { it.status == "approved" }
+                    val officialPos = profile.officialPosition
+                    val joinedDate = remember(profile.createdAt) {
+                        profile.createdAt?.toDate()?.let { d ->
+                            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(d)
+                        }.orEmpty()
+                    }
+                    val cardType = when {
+                        profile.isAdminOrAbove -> tr("অ্যাডমিন আইডি", "Admin ID")
+                        approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
+                        else -> tr("সাংগঠনিক সদস্য আইডি", "Org Member ID")
+                    }
                     DigitalIdCardDialog(
                         name = profile.name,
-                        roleOrPosition = profile.position.ifBlank { tr("সাধারণ সদস্য", "General Member") },
+                        roleOrPosition = officialPos.ifBlank {
+                            if (approvedApp?.applyType == "volunteer") tr("সক্রিয় স্বেচ্ছাসেবক", "Active Volunteer")
+                            else tr("কার্যকরী সদস্য", "Active Member")
+                        },
                         bloodGroup = profile.bloodGroup,
                         phone = profile.phone,
                         memberCode = profile.uid,
                         photoUrl = profile.photoURL,
                         statusLabel = if (profile.status == "active") tr("সক্রিয়", "Active") else tr("নিষ্ক্রিয়", "Inactive"),
-                        extraLine = "${tr("ইমেইল", "Email")}: ${profile.email}",
+                        extraLine = approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
+                        email = profile.email,
+                        address = profile.address.ifBlank { approvedApp?.address.orEmpty() },
+                        joiningDate = joinedDate,
+                        cardTypeLabel = cardType,
+                        orgName = orgConfig.name,
+                        orgTagline = orgConfig.tagline,
                         onDismiss = { showIdCardDialog = false }
                     )
                 }

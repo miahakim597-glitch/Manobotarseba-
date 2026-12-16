@@ -122,7 +122,7 @@ class AuthRepository(
                 createOrLoadProfile(
                     uid = user.uid,
                     name = user.displayName?.takeIf { it.isNotBlank() }
-                        ?: if (user.uid == AppConstants.SUPER_ADMIN_UID) "সুপার অ্যাডমিন" else "সংগঠন সদস্য",
+                        ?: if (user.uid == AppConstants.SUPER_ADMIN_UID) "সুপার অ্যাডমিন" else "সেবাগ্রহীতা",
                     email = user.email.orEmpty(),
                     phone = user.phoneNumber.orEmpty(),
                     photoURL = user.photoUrl?.toString().orEmpty()
@@ -150,11 +150,11 @@ class AuthRepository(
             val isSuper = uid == AppConstants.SUPER_ADMIN_UID
             val assignedRole = if (isSuper) AppConstants.ROLE_SUPER_ADMIN else AppConstants.ROLE_MEMBER
             val assignedPermissions = if (isSuper) AppConstants.ALL_PERMISSIONS.map { it.key } else emptyList()
-            val defaultPosition = if (isSuper) "সুপার অ্যাডমিন" else "সাধারণ সদস্য"
+            val defaultPosition = if (isSuper) "সুপার অ্যাডমিন" else ""
 
             val payload = filterNonNullMap(
                 "uid" to uid,
-                "name" to name.ifBlank { "সদস্য" },
+                "name" to name.ifBlank { "ব্যবহারকারী" },
                 "email" to email,
                 "phone" to phone,
                 "photoURL" to photoURL.ifBlank { null },
@@ -162,7 +162,7 @@ class AuthRepository(
                 "role" to assignedRole,
                 "permissions" to assignedPermissions,
                 "status" to AppConstants.STATUS_ACTIVE,
-                "position" to defaultPosition,
+                "position" to defaultPosition.ifBlank { null },
                 "bloodGroup" to bloodGroup.ifBlank { null },
                 "address" to address.ifBlank { null },
                 "createdAt" to serverTs(),
@@ -172,7 +172,7 @@ class AuthRepository(
             val profile = UserProfile(
                 id = uid,
                 uid = uid,
-                name = name.ifBlank { "সদস্য" },
+                name = name.ifBlank { "ব্যবহারকারী" },
                 email = email,
                 phone = phone,
                 photoURL = photoURL,

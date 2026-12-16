@@ -364,6 +364,7 @@ class AdminAndFinanceRepository(
         availability: String,
         bloodGroup: String,
         joiningDate: String,
+        address: String,
         status: String
     ): Result<Unit> {
         val isNew = volunteerId.isNullOrBlank()
@@ -380,6 +381,7 @@ class AdminAndFinanceRepository(
                     "availability" to availability.trim(),
                     "bloodGroup" to bloodGroup.trim(),
                     "joiningDate" to joiningDate.trim().ifBlank { null },
+                    "address" to address.trim().ifBlank { null },
                     "status" to status,
                     "organizationId" to AppConstants.ORGANIZATION_ID,
                     "createdBy" to uid,
@@ -396,6 +398,7 @@ class AdminAndFinanceRepository(
                     "availability" to availability.trim(),
                     "bloodGroup" to bloodGroup.trim(),
                     "joiningDate" to joiningDate.trim().ifBlank { null },
+                    "address" to address.trim().ifBlank { null },
                     "status" to status,
                     "updatedAt" to serverTs()
                 )
@@ -888,14 +891,22 @@ class AdminAndFinanceRepository(
 
     suspend fun processJoinApplication(
         app: JoinApplication,
-        approve: Boolean
+        approve: Boolean,
+        approvedType: String = app.applyType,
+        assignedPosition: String = ""
     ): Result<Unit> {
         val path = "join_applications/${app.id}"
         return try {
             val uid = requireUid()
             val newStatus = if (approve) "approved" else "rejected"
+            val finalType = if (approvedType == "member") "member" else "volunteer"
+            val finalPosition = assignedPosition.trim().ifBlank {
+                if (finalType == "member") "কার্যকরী সদস্য" else "সক্রিয় স্বেচ্ছাসেবক"
+            }
+
             db.document(path).update(
                 mapOf(
+                    "applyType" to finalType,
                     "status" to newStatus,
                     "updatedAt" to serverTs()
                 )
@@ -904,7 +915,7 @@ class AdminAndFinanceRepository(
             if (approve) {
                 val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
                     .format(java.util.Date())
-                if (app.applyType == "member") {
+                if (finalType == "member") {
                     saveOrgMember(
                         memberId = null,
                         name = app.applicantName,
@@ -912,7 +923,7 @@ class AdminAndFinanceRepository(
                         phone = app.phone,
                         email = app.email,
                         bloodGroup = app.bloodGroup.ifBlank { "O+" },
-                        position = "সাধারণ সদস্য",
+                        position = finalPosition,
                         joiningDate = today,
                         address = app.address,
                         status = AppConstants.STATUS_ACTIVE,
@@ -927,8 +938,10 @@ class AdminAndFinanceRepository(
                         "availability" to app.availability.ifBlank { "প্রয়োজনে সর্বদা প্রস্তুত" },
                         "bloodGroup" to app.bloodGroup.ifBlank { "O+" },
                         "joiningDate" to today,
+                        "address" to app.address.trim().ifBlank { null },
                         "status" to AppConstants.STATUS_ACTIVE,
                         "linkedUid" to app.applicantUid.ifBlank { null },
+                        "badgeLevel" to finalPosition,
                         "organizationId" to AppConstants.ORGANIZATION_ID,
                         "createdBy" to uid,
                         "createdAt" to serverTs(),
@@ -936,15 +949,34 @@ class AdminAndFinanceRepository(
                     )
                     ref.set(payload).await()
                 }
+
+                if (app.applicantUid.isNotBlank() && app.applicantUid != AppConstants.SUPER_ADMIN_UID) {
+                    runCatching {
+                        db.collection("users").document(app.applicantUid).update(
+                            mapOf(
+                                "status" to AppConstants.STATUS_ACTIVE,
+                                "position" to finalPosition,
+                                "updatedAt" to serverTs()
+                            )
+                        ).await()
+                        db.collection("member_directory").document(app.applicantUid).set(
+                            mapOf(
+                                "position" to finalPosition,
+                                "updatedAt" to serverTs()
+                            ),
+                            SetOptions.merge()
+                        ).await()
+                    }
+                }
             }
 
             if (app.applicantUid.isNotBlank()) {
-                val roleLabel = if (app.applyType == "member") "সদস্য" else "স্বেচ্ছাসেবক"
+                val roleLabel = if (finalType == "member") "সাংগঠনিক সদস্য" else "স্বেচ্ছাসেবক"
                 orgRepo.createNotification(
                     targetUid = app.applicantUid,
                     senderUid = uid,
                     title = "$roleLabel আবেদনের সিদ্ধান্ত",
-                    body = if (approve) "অভিনন্দন! আপনার $roleLabel হওয়ার আবেদনটি অনুমোদিত হয়েছে।"
+                    body = if (approve) "অভিনন্দন! আপনি '$finalPosition' হিসেবে অনুমোদিত হয়েছেন। আপনার প্রোফাইলে অফিসিয়াল স্মার্ট আইডি কার্ড সক্রিয় হয়েছে।"
                     else "দুঃখিত, আপনার $roleLabel আবেদনটি এই মুহূর্তে গ্রহণ করা সম্ভব হয়নি।",
                     type = "announcement",
                     referenceId = app.id

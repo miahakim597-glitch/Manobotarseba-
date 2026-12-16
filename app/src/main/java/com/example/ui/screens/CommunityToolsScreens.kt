@@ -88,152 +88,33 @@ fun DigitalIdCardDialog(
     photoUrl: String,
     statusLabel: String,
     extraLine: String = "",
+    email: String = "",
+    address: String = "",
+    joiningDate: String = "",
+    cardTypeLabel: String = tr("সদস্য কার্ড", "Member ID"),
+    orgName: String = AppConstants.ORGANIZATION_NAME,
+    orgTagline: String = AppConstants.TAGLINE,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    val qrPayload = remember(memberCode, name, roleOrPosition, bloodGroup, statusLabel) {
-        "CUMILLA_SHEBA|ID:$memberCode|NAME:$name|POS:$roleOrPosition|BG:$bloodGroup|STATUS:$statusLabel"
-    }
-    val qrBitmap = remember(qrPayload) {
-        QrAndPdfGenerator.generateQrBitmap(qrPayload, 360)?.asImageBitmap()
-    }
-
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(tr("ডিজিটাল পরিচয়পত্র (QR ID)", "Digital ID Card (QR)"), color = onSurface) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.2.dp, primary.copy(alpha = 0.45f)),
-                    shadowElevation = 3.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.org_logo),
-                                contentDescription = AppConstants.ORGANIZATION_NAME,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(tr(AppConstants.APP_TITLE, "Manobotar Seba"), style = MaterialTheme.typography.titleSmall, color = primary)
-                                Text(tr(AppConstants.ORGANIZATION_NAME, "Cumilla Social Welfare Org."), style = MaterialTheme.typography.labelSmall, color = onSurfaceVariant)
-                            }
-                            StatusPill(label = statusLabel, color = primary)
-                        }
-
-                        if (photoUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = photoUrl,
-                                contentDescription = name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(CircleShape)
-                            )
-                        } else {
-                            Surface(
-                                modifier = Modifier.size(72.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.Person, contentDescription = null, tint = primary, modifier = Modifier.size(36.dp))
-                                }
-                            }
-                        }
-
-                        Text(name, style = MaterialTheme.typography.titleMedium, color = onSurface, textAlign = TextAlign.Center)
-                        Text(roleOrPosition, style = MaterialTheme.typography.bodyMedium, color = secondary, textAlign = TextAlign.Center)
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (bloodGroup.isNotBlank()) {
-                                StatusPill(label = "${tr("রক্ত", "Blood")}: $bloodGroup", color = tertiary)
-                            }
-                            StatusPill(label = "ID: ${memberCode.take(10)}", color = onSurfaceVariant)
-                        }
-
-                        if (phone.isNotBlank()) {
-                            Text("${tr("ফোন", "Phone")}: $phone", style = MaterialTheme.typography.bodySmall, color = onSurfaceVariant)
-                        }
-                        if (extraLine.isNotBlank()) {
-                            Text(extraLine, style = MaterialTheme.typography.labelSmall, color = primary, textAlign = TextAlign.Center)
-                        }
-
-                        if (qrBitmap != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                color = Color.White
-                            ) {
-                                Image(
-                                    bitmap = qrBitmap,
-                                    contentDescription = "সদস্য QR কোড",
-                                    modifier = Modifier
-                                        .size(145.dp)
-                                        .padding(6.dp)
-                                )
-                            }
-                            Text(
-                                tr("যাচাই করতে QR কোড স্ক্যান করুন", "Scan QR code to verify"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                AnimatedOutlinedButton(
-                    text = tr("PDF কার্ড শেয়ার / সেভ করুন", "Save / Share PDF Card"),
-                    onClick = {
-                        QrAndPdfGenerator.generateIdCardPdf(
-                            context = context,
-                            name = name,
-                            roleOrPosition = roleOrPosition,
-                            bloodGroup = bloodGroup,
-                            phone = phone,
-                            memberCode = memberCode,
-                            statusLabel = statusLabel,
-                            extraLine = extraLine
-                        )
-                    },
-                    icon = Icons.Outlined.PictureAsPdf,
-                    filledTint = true,
-                    accentColor = primary,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(tr("বন্ধ করুন", "Close"), color = primary) }
-        }
+    com.example.ui.components.TwoSidedDigitalIdCardDialog(
+        cardData = com.example.core.DigitalIdCardData(
+            name = name,
+            roleOrPosition = roleOrPosition,
+            cardTypeLabel = cardTypeLabel,
+            bloodGroup = bloodGroup,
+            phone = phone,
+            email = email,
+            address = address,
+            memberCode = memberCode,
+            photoUrl = photoUrl,
+            statusLabel = statusLabel,
+            joiningDate = joiningDate,
+            extraLine = extraLine,
+            orgName = orgName.ifBlank { AppConstants.ORGANIZATION_NAME },
+            appTitle = AppConstants.APP_TITLE,
+            orgTagline = orgTagline.ifBlank { AppConstants.TAGLINE }
+        ),
+        onDismiss = onDismiss
     )
 }
 
@@ -404,6 +285,11 @@ fun JoinApplicationDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text(
+                    tr("আপনার আবেদন অ্যাডমিন প্যানেলে যাচাইয়ের পর পদবী ও আইডি কার্ড প্রদান করা হবে।", "After Admin verification, your designation and ID card will be issued."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(tr("আবেদনের ধরন:", "Application Type:"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -414,7 +300,7 @@ fun JoinApplicationDialog(
                     FilterChip(
                         selected = applyType == "member",
                         onClick = { applyType = "member" },
-                        label = { Text(tr("সাধারণ সদস্য", "General Member")) }
+                        label = { Text(tr("সাংগঠনিক সদস্য", "Org Member")) }
                     )
                 }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("পূর্ণ নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())

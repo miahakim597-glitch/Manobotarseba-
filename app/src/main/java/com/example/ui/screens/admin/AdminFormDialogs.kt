@@ -73,7 +73,7 @@ fun MemberFormDialog(
     var email by remember { mutableStateOf(initial?.email.orEmpty()) }
     var bloodGroup by remember { mutableStateOf(initial?.bloodGroup.orEmpty().ifBlank { "O+" }) }
     var bgExp by remember { mutableStateOf(false) }
-    var position by remember { mutableStateOf(initial?.position.orEmpty().ifBlank { positions.firstOrNull() ?: "সাধারণ সদস্য" }) }
+    var position by remember { mutableStateOf(initial?.position.orEmpty().ifBlank { positions.firstOrNull() ?: "কার্যকরী সদস্য" }) }
     var posExp by remember { mutableStateOf(false) }
     var joiningDate by remember { mutableStateOf(initial?.joiningDate.orEmpty()) }
     var address by remember { mutableStateOf(initial?.address.orEmpty()) }
@@ -138,7 +138,7 @@ fun VolunteerFormDialog(
     initial: Volunteer?,
     orgConfig: OrganizationConfig,
     onDismiss: () -> Unit,
-    onSave: (String?, String, String, String, String, String, String, String, String) -> Unit
+    onSave: (String?, String, String, String, String, String, String, String, String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var photoURL by remember { mutableStateOf(initial?.photoURL.orEmpty()) }
@@ -148,6 +148,7 @@ fun VolunteerFormDialog(
     var bloodGroup by remember { mutableStateOf(initial?.bloodGroup.orEmpty().ifBlank { "O+" }) }
     var bgExp by remember { mutableStateOf(false) }
     var joiningDate by remember { mutableStateOf(initial?.joiningDate.orEmpty()) }
+    var address by remember { mutableStateOf(initial?.address.orEmpty()) }
     var status by remember { mutableStateOf(initial?.status ?: AppConstants.STATUS_ACTIVE) }
 
     AlertDialog(
@@ -173,6 +174,7 @@ fun VolunteerFormDialog(
                     }
                 }
                 OutlinedTextField(value = joiningDate, onValueChange = { joiningDate = it }, label = { Text("যোগদানের তারিখ") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("ঠিকানা") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = status == "active", onClick = { status = "active" }, label = { Text("সক্রিয়") })
                     FilterChip(selected = status == "inactive", onClick = { status = "inactive" }, label = { Text("নিষ্ক্রিয়") })
@@ -183,7 +185,7 @@ fun VolunteerFormDialog(
         confirmButton = {
             TextButton(onClick = {
                 if (name.isNotBlank() && phone.isNotBlank() && skills.isNotBlank()) {
-                    onSave(initial?.id, name, photoURL, phone, skills, availability, bloodGroup, joiningDate, status)
+                    onSave(initial?.id, name, photoURL, phone, skills, availability, bloodGroup, joiningDate, address, status)
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },

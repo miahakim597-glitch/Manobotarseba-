@@ -451,6 +451,69 @@ class OrganizationRepository(
         }
     }
 
+    suspend fun sendTargetedBloodAlert(
+        bloodGroup: String,
+        patientName: String,
+        hospital: String,
+        location: String,
+        units: Long,
+        contact: String,
+        referenceId: String,
+        matchingDonorUids: List<String>
+    ): Result<Int> {
+        return try {
+            val uid = requireUid()
+            val cleanTargets = matchingDonorUids
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != uid }
+                .distinct()
+                .take(400)
+
+            val title = "জরুরি $bloodGroup রক্তের অ্যালার্ট!"
+            val body = "$patientName ($units ব্যাগ $bloodGroup) — $hospital, $location। যোগাযোগ: $contact"
+
+            val batch = db.batch()
+            if (cleanTargets.isNotEmpty()) {
+                cleanTargets.forEach { targetUid ->
+                    val ref = db.collection("notifications").document()
+                    val data = filterNonNullMap(
+                        "targetUid" to targetUid,
+                        "senderUid" to uid,
+                        "title" to title.take(150),
+                        "body" to body.take(500),
+                        "type" to "blood_request",
+                        "referenceId" to referenceId.ifBlank { null },
+                        "read" to false,
+                        "organizationId" to AppConstants.ORGANIZATION_ID,
+                        "createdAt" to serverTs()
+                    )
+                    batch.set(ref, data)
+                }
+            } else {
+                val ref = db.collection("notifications").document()
+                val data = filterNonNullMap(
+                    "targetUid" to "all_members",
+                    "senderUid" to uid,
+                    "title" to title.take(150),
+                    "body" to body.take(500),
+                    "type" to "blood_request",
+                    "referenceId" to referenceId.ifBlank { null },
+                    "read" to false,
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "createdAt" to serverTs()
+                )
+                batch.set(ref, data)
+            }
+            batch.commit().await()
+            Result.success(cleanTargets.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "notifications")
+            Result.failure(e)
+        }
+    }
+
     suspend fun markNotificationRead(notification: AppNotification): Result<Unit> {
         return try {
             val uid = requireUid()
@@ -531,6 +594,17 @@ class OrganizationRepository(
                 "updatedAt" to serverTs()
             )
             ref.set(data).await()
+            val roleLabel = if (applyType == "member") "সাংগঠনিক সদস্য" else "স্বেচ্ছাসেবক"
+            runCatching {
+                createNotification(
+                    targetUid = AppConstants.SUPER_ADMIN_UID,
+                    senderUid = uid,
+                    title = "নতুন $roleLabel আবেদন",
+                    body = "${applicantName.trim()} ($roleLabel) হওয়ার আবেদন করেছেন। অ্যাডমিন প্যানেলের 'আবেদন' ট্যাবে গিয়ে যাচাই করুন।",
+                    type = "service_update",
+                    referenceId = ref.id
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

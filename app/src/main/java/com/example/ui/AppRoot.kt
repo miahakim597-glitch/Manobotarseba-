@@ -527,7 +527,8 @@ private fun MainAppShell(
                                         if (profile?.isAdminOrAbove == true) {
                                             navController.navigate(AppRoutes.ROUTE_ADMIN)
                                         }
-                                    }
+                                    },
+                                    myJoinApplications = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
                                 )
                             }
 
@@ -548,7 +549,10 @@ private fun MainAppShell(
                                     onSaveBloodRequest = { id, pat, bg, hosp, loc, dt, un, cnt, urg, onSuccess ->
                                         userVm.saveBloodRequest(id, pat, bg, hosp, loc, dt, un, cnt, urg, onSuccess = onSuccess)
                                     },
-                                    onUpdateBloodRequestStatus = userVm::updateBloodRequestStatus
+                                    onUpdateBloodRequestStatus = userVm::updateBloodRequestStatus,
+                                    onSendTargetedBloodAlert = { bg, pat, hosp, loc, un, cnt, refId, onDone ->
+                                        userVm.sendTargetedBloodAlert(bg, pat, hosp, loc, un, cnt, refId, onDone)
+                                    }
                                 )
                             }
 
@@ -593,6 +597,7 @@ private fun MainAppShell(
                                             navController.navigate(AppRoutes.ROUTE_ADMIN)
                                         }
                                     },
+                                    onRetryProfile = userVm::retryProfileSync,
                                     onSignOut = {
                                         onSignOut()
                                         navigateToTab(AppRoutes.ROUTE_HOME)
@@ -754,14 +759,16 @@ private fun AdminRouteHost(
             adminVm.saveMember(id, n, p, ph, em, bg, pos, jd, ad, st)
         },
         onDeleteMember = adminVm::deleteMember,
-        onSaveVolunteer = { id, n, p, ph, sk, av, bg, jd, st ->
-            adminVm.saveVolunteer(id, n, p, ph, sk, av, bg, jd, st)
+        onSaveVolunteer = { id, n, p, ph, sk, av, bg, jd, ad, st ->
+            adminVm.saveVolunteer(id, n, p, ph, sk, av, bg, jd, ad, st)
         },
         onDeleteVolunteer = adminVm::deleteVolunteer,
         onLogVolunteerAttendance = { v, actTitle, dt, hrs, rem ->
             adminVm.logVolunteerAttendance(v, actTitle, dt, hrs, rem)
         },
-        onProcessJoinApplication = adminVm::processJoinApplication,
+        onProcessJoinApplication = { app, approve, approvedType, assignedPosition ->
+            adminVm.processJoinApplication(app, approve, approvedType, assignedPosition)
+        },
         onSaveBeneficiary = { id, nm, ph, nid, ar, fam, aid, dt, nt ->
             adminVm.saveBeneficiary(id, nm, ph, nid, ar, fam, aid, dt, nt)
         },

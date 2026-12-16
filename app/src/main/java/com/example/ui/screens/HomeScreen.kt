@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Bloodtype
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.MedicalServices
@@ -37,6 +38,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,9 +83,11 @@ fun HomeScreen(
     onOpenProfile: () -> Unit,
     onOpenHelplines: () -> Unit,
     onOpenJoinApply: () -> Unit,
-    onOpenAdminPanel: () -> Unit
+    onOpenAdminPanel: () -> Unit,
+    myJoinApplications: List<com.example.data.model.JoinApplication> = emptyList()
 ) {
     val context = LocalContext.current
+    var showHomeIdCardDialog by remember { mutableStateOf(false) }
     val bg = MaterialTheme.colorScheme.background
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -149,23 +156,39 @@ fun HomeScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val officialPos = userProfile.officialPosition
+                            val hasOfficialAccess = userProfile.canAccessOfficialIdCard(myJoinApplications)
                             Text(
-                                text = userProfile.position.ifBlank { tr("সাধারণ সদস্য", "General Member") },
+                                text = officialPos.ifBlank { tr("সেবাগ্রহীতা (সাধারণ ব্যবহারকারী)", "Service Recipient (General User)") },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = onSurfaceVariant
                             )
                         }
+                        val hasOfficialAccess = userProfile.canAccessOfficialIdCard(myJoinApplications)
                         StatusPill(
                             label = when {
                                 userProfile.isSuperAdmin -> tr("সুপার অ্যাডমিন", "Super Admin")
                                 userProfile.isAdminOrAbove -> tr("অ্যাডমিন", "Admin")
-                                else -> tr("সদস্য", "Member")
+                                hasOfficialAccess -> tr("সংগঠন সদস্য", "Org Member")
+                                else -> tr("সেবাগ্রহীতা", "Recipient")
                             },
                             color = if (userProfile.isAdminOrAbove) secondary else primary
                         )
                     }
+                    if (userProfile.canAccessOfficialIdCard(myJoinApplications)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        AnimatedOutlinedButton(
+                            text = tr("অফিসিয়াল স্মার্ট আইডি কার্ড দেখুন", "View Official Smart ID Card"),
+                            onClick = { showHomeIdCardDialog = true },
+                            icon = Icons.Outlined.Badge,
+                            accentColor = primary,
+                            filledTint = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_view_id_card_btn"
+                        )
+                    }
                     if (userProfile.isAdminOrAbove) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         AnimatedOutlinedButton(
                             text = tr("অ্যাডমিন প্যানেল পরিচালনা করুন", "Open Admin Panel"),
                             onClick = onOpenAdminPanel,
@@ -223,8 +246,8 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickTile(
-                    title = tr("আমার প্রোফাইল ও চাঁদা", "Profile & Dues"),
-                    subtitle = tr("QR আইডি ও হিসাব", "QR ID & Theme"),
+                    title = tr("আমার প্রোফাইল ও হিসাব", "Profile & Account"),
+                    subtitle = tr("তথ্য, চাঁদা ও সেটিংস", "Info, Dues & Settings"),
                     icon = Icons.Outlined.Payments,
                     accent = primary,
                     onClick = onOpenProfile,
@@ -446,6 +469,38 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showHomeIdCardDialog && userProfile != null && userProfile.canAccessOfficialIdCard(myJoinApplications)) {
+        val approvedApp = myJoinApplications.firstOrNull { it.status == "approved" }
+        val joinedDate = remember(userProfile.createdAt) {
+            userProfile.createdAt?.toDate()?.let { d ->
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(d)
+            }.orEmpty()
+        }
+        val cardType = when {
+            userProfile.isAdminOrAbove -> tr("অ্যাডমিন আইডি", "Admin ID")
+            approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
+            else -> tr("সাংগঠনিক সদস্য আইডি", "Org Member ID")
+        }
+        DigitalIdCardDialog(
+            name = userProfile.name,
+            roleOrPosition = userProfile.officialPosition.ifBlank {
+                if (approvedApp?.applyType == "volunteer") tr("সক্রিয় স্বেচ্ছাসেবক", "Active Volunteer")
+                else tr("কার্যকরী সদস্য", "Active Member")
+            },
+            bloodGroup = userProfile.bloodGroup,
+            phone = userProfile.phone,
+            memberCode = userProfile.uid,
+            photoUrl = userProfile.photoURL,
+            statusLabel = if (userProfile.status == "active") tr("সক্রিয়", "Active") else tr("নিষ্ক্রিয়", "Inactive"),
+            extraLine = approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
+            email = userProfile.email,
+            address = userProfile.address.ifBlank { approvedApp?.address.orEmpty() },
+            joiningDate = joinedDate,
+            cardTypeLabel = cardType,
+            onDismiss = { showHomeIdCardDialog = false }
+        )
     }
 }
 

@@ -38,11 +38,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.UiState
 import com.example.core.tr
@@ -93,10 +95,10 @@ fun AdminDashboardScreen(
     financialSummary: FinancialSummary,
     onSaveMember: (String?, String, String, String, String, String, String, String, String, String) -> Unit,
     onDeleteMember: (String) -> Unit,
-    onSaveVolunteer: (String?, String, String, String, String, String, String, String, String) -> Unit,
+    onSaveVolunteer: (String?, String, String, String, String, String, String, String, String, String) -> Unit,
     onDeleteVolunteer: (String) -> Unit,
     onLogVolunteerAttendance: (Volunteer, String, String, Long, String) -> Unit,
-    onProcessJoinApplication: (JoinApplication, Boolean) -> Unit,
+    onProcessJoinApplication: (JoinApplication, Boolean, String, String) -> Unit,
     onSaveBeneficiary: (String?, String, String, String, String, Long, String, String, String) -> Unit,
     onRecordRepeatAid: (Beneficiary, String, String) -> Unit,
     onDeleteBeneficiary: (String) -> Unit,
@@ -129,6 +131,8 @@ fun AdminDashboardScreen(
     val notices = (noticesState as? UiState.Success)?.data.orEmpty()
 
     var activeSection by remember { mutableStateOf("overview") }
+    var requestedPeopleTab by remember { mutableIntStateOf(0) }
+    val pendingAppsCount = joinApplications.count { it.status == "pending" }
 
     // Quick-action dialog triggers
     var showQuickMember by remember { mutableStateOf(false) }
@@ -148,7 +152,14 @@ fun AdminDashboardScreen(
 
     val sections = buildList {
         add("overview" to tr("ড্যাশবোর্ড", "Dashboard"))
-        if (currentUser.hasPermission("manage_members")) add("people" to tr("সদস্য ও স্বেচ্ছাসেবক", "Members & Volunteers"))
+        if (currentUser.hasPermission("manage_members")) {
+            val peopleTitle = if (pendingAppsCount > 0) {
+                tr("সদস্য ও আবেদন ($pendingAppsCount)", "Members & Apps ($pendingAppsCount)")
+            } else {
+                tr("সদস্য ও আবেদন", "Members & Apps")
+            }
+            add("people" to peopleTitle)
+        }
         if (currentUser.hasPermission("manage_services") || currentUser.hasPermission("manage_activities") || currentUser.hasPermission("manage_members")) {
             add("beneficiaries" to tr("উপকারভোগী (${beneficiaries.size})", "Beneficiaries (${beneficiaries.size})"))
         }
@@ -202,7 +213,10 @@ fun AdminDashboardScreen(
                 items(sections) { (key, label) ->
                     FilterChip(
                         selected = activeSection == key,
-                        onClick = { activeSection = key },
+                        onClick = {
+                            if (key != "people") requestedPeopleTab = 0
+                            activeSection = key
+                        },
                         label = { Text(label) }
                     )
                 }
@@ -213,6 +227,47 @@ fun AdminDashboardScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (pendingAppsCount > 0 && currentUser.hasPermission("manage_members")) {
+                        item {
+                            EmbossedCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tr("নতুন স্বেচ্ছাসেবক / সদস্য আবেদন!", "Pending Volunteer / Member Applications!"),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tertiary
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = tr(
+                                                "মোট ${pendingAppsCount}টি আবেদন যাচাই ও অনুমোদনের অপেক্ষায় রয়েছে।",
+                                                "$pendingAppsCount application(s) waiting for admin verification & position assignment."
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    StatusPill(label = "$pendingAppsCount", color = tertiary)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AnimatedOutlinedButton(
+                                    text = tr("আবেদনসমূহ যাচাই করুন", "Review Applications"),
+                                    onClick = {
+                                        requestedPeopleTab = 2
+                                        activeSection = "people"
+                                    },
+                                    icon = Icons.Outlined.VolunteerActivism,
+                                    filledTint = true,
+                                    accentColor = tertiary,
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_review_pending_apps_btn")
+                                )
+                            }
+                        }
+                    }
                     item {
                         Text(tr("বাস্তব পরিসংখ্যান (Firestore)", "Live Stats (Firestore)"), style = MaterialTheme.typography.titleMedium, color = onSurface)
                     }
@@ -281,6 +336,7 @@ fun AdminDashboardScreen(
                 }
 
                 "people" -> AdminPeoplePane(
+                    initialSubTab = requestedPeopleTab,
                     members = members,
                     volunteers = volunteers,
                     volunteerLogs = volunteerLogs,
@@ -361,8 +417,8 @@ fun AdminDashboardScreen(
         }
     }
     if (showQuickVolunteer) {
-        VolunteerFormDialog(null, orgConfig, { showQuickVolunteer = false }) { id, n, p, ph, sk, av, bg, jd, st ->
-            onSaveVolunteer(id, n, p, ph, sk, av, bg, jd, st)
+        VolunteerFormDialog(null, orgConfig, { showQuickVolunteer = false }) { id, n, p, ph, sk, av, bg, jd, ad, st ->
+            onSaveVolunteer(id, n, p, ph, sk, av, bg, jd, ad, st)
             showQuickVolunteer = false
         }
     }

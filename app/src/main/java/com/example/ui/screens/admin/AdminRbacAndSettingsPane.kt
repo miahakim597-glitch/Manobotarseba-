@@ -101,17 +101,23 @@ fun AdminRbacAndSettingsPane(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(user.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                     Text("${user.email} • ${user.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("পদবী: ${user.position}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = "পদবী: ${user.officialPosition.ifBlank { "সেবাগ্রহীতা (কোনো সাংগঠনিক পদ নেই)" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (user.officialPosition.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 StatusPill(
                                     label = when {
                                         user.uid == AppConstants.SUPER_ADMIN_UID -> "সুপার অ্যাডমিন"
                                         user.role == AppConstants.ROLE_ADMIN -> "অ্যাডমিন"
-                                        else -> "সদস্য"
+                                        user.officialPosition.isNotBlank() -> "সংগঠন সদস্য"
+                                        else -> "সেবাগ্রহীতা"
                                     },
                                     color = when {
                                         user.uid == AppConstants.SUPER_ADMIN_UID -> MaterialTheme.colorScheme.secondary
                                         user.role == AppConstants.ROLE_ADMIN -> MaterialTheme.colorScheme.primary
+                                        user.officialPosition.isNotBlank() -> MaterialTheme.colorScheme.primary
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
@@ -242,7 +248,7 @@ private fun UserRolePermissionDialog(
 ) {
     var role by remember { mutableStateOf(user.role) }
     var status by remember { mutableStateOf(user.status) }
-    var position by remember { mutableStateOf(user.position) }
+    var position by remember { mutableStateOf(user.officialPosition) }
     val selectedPerms = remember { mutableStateListOf<String>().apply { addAll(user.permissions) } }
 
     AlertDialog(
@@ -253,7 +259,7 @@ private fun UserRolePermissionDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("ভূমিকা:")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = role == AppConstants.ROLE_MEMBER, onClick = { role = AppConstants.ROLE_MEMBER }, label = { Text("সাধারণ সদস্য") })
+                    FilterChip(selected = role == AppConstants.ROLE_MEMBER, onClick = { role = AppConstants.ROLE_MEMBER }, label = { Text("সেবাগ্রহীতা / সদস্য") })
                     FilterChip(selected = role == AppConstants.ROLE_ADMIN, onClick = { role = AppConstants.ROLE_ADMIN }, label = { Text("অ্যাডমিন") })
                 }
                 Text("অ্যাকাউন্ট অবস্থা:")
@@ -267,6 +273,11 @@ private fun UserRolePermissionDialog(
                     label = { Text("পদবী (${positions.take(3).joinToString(", ")}...)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "পদবী ফাঁকা রাখলে ব্যবহারকারী সাধারণ সেবাগ্রহীতা হিসেবে থাকবেন এবং কোনো ডিজিটাল আইডি কার্ড পাবেন না।",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (role == AppConstants.ROLE_ADMIN) {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -291,7 +302,8 @@ private fun UserRolePermissionDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(role, selectedPerms.toList(), status, position.ifBlank { "সাধারণ সদস্য" })
+                val finalPos = if (role == AppConstants.ROLE_ADMIN) position.trim().ifBlank { "অ্যাডমিন" } else position.trim()
+                onSave(role, selectedPerms.toList(), status, finalPos)
             }) { Text("সংরক্ষণ করুন", color = MaterialTheme.colorScheme.primary) }
         },
         dismissButton = {

@@ -396,7 +396,7 @@ fun AuthScreen(
                 }
             } else {
                 AnimatedOutlinedButton(
-                    text = if (isRegisterMode) tr("সদস্য হিসেবে নিবন্ধন করুন", "Register as Member") else tr("প্রবেশ করুন", "Sign In"),
+                    text = if (isRegisterMode) tr("নিবন্ধন সম্পন্ন করুন", "Complete Registration") else tr("প্রবেশ করুন", "Sign In"),
                     onClick = {
                         if (isRegisterMode) {
                             onRegister(name, email, password, phone, photoUrl, bloodGroup, address)
@@ -424,8 +424,8 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = tr(
-                        "নতুন অ্যাকাউন্ট স্বয়ংক্রিয়ভাবে সাধারণ সদস্য (Member) হিসেবে নিবন্ধিত হবে।",
-                        "New accounts are automatically assigned the Member role."
+                        "নতুন অ্যাকাউন্ট সাধারণ ব্যবহারকারী (সেবাগ্রহীতা) হিসেবে নিবন্ধিত হবে—কোনো সাংগঠনিক পদ থাকবে না। চাইলে পরে স্বেচ্ছাসেবক/সদস্য হওয়ার আবেদন করতে পারবেন।",
+                        "New accounts register as a general Service Recipient with no organizational position. You can apply later to become a volunteer or member."
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Badge
@@ -26,12 +28,19 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VolunteerActivism
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.core.AppConstants
 import com.example.core.QrAndPdfGenerator
 import com.example.data.model.JoinApplication
 import com.example.data.model.OrgMember
@@ -61,6 +72,7 @@ import com.example.ui.theme.AmberWarm
 
 @Composable
 fun AdminPeoplePane(
+    initialSubTab: Int = 0,
     members: List<OrgMember>,
     volunteers: List<Volunteer>,
     volunteerLogs: List<VolunteerLog>,
@@ -68,15 +80,17 @@ fun AdminPeoplePane(
     orgConfig: OrganizationConfig,
     onSaveMember: (String?, String, String, String, String, String, String, String, String, String) -> Unit,
     onDeleteMember: (String) -> Unit,
-    onSaveVolunteer: (String?, String, String, String, String, String, String, String, String) -> Unit,
+    onSaveVolunteer: (String?, String, String, String, String, String, String, String, String, String) -> Unit,
     onDeleteVolunteer: (String) -> Unit,
     onLogVolunteerAttendance: (Volunteer, String, String, Long, String) -> Unit,
-    onProcessJoinApplication: (JoinApplication, Boolean) -> Unit
+    onProcessJoinApplication: (JoinApplication, Boolean, String, String) -> Unit
 ) {
     val context = LocalContext.current
-    var peopleTab by remember { mutableIntStateOf(0) } // 0 = members, 1 = volunteers, 2 = applications
+    var peopleTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = members, 1 = volunteers, 2 = applications
     var search by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("all") }
+    var appStatusFilter by remember { mutableStateOf("pending") }
+    var reviewingApp by remember { mutableStateOf<JoinApplication?>(null) }
 
     var editingMember by remember { mutableStateOf<OrgMember?>(null) }
     var showMemberForm by remember { mutableStateOf(false) }
@@ -86,6 +100,7 @@ fun AdminPeoplePane(
 
     var idCardMember by remember { mutableStateOf<OrgMember?>(null) }
     var idCardVolunteer by remember { mutableStateOf<Volunteer?>(null) }
+    var idCardApplication by remember { mutableStateOf<JoinApplication?>(null) }
 
     val pendingApps = joinApplications.count { it.status == "pending" }
 
@@ -282,13 +297,42 @@ fun AdminPeoplePane(
                 }
             }
             else -> {
-                if (joinApplications.isEmpty()) {
+                val approvedAppsCount = joinApplications.count { it.status == "approved" }
+                val rejectedAppsCount = joinApplications.count { it.status == "rejected" }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = appStatusFilter == "pending",
+                        onClick = { appStatusFilter = "pending" },
+                        label = { Text("অপেক্ষমাণ ($pendingApps)") }
+                    )
+                    FilterChip(
+                        selected = appStatusFilter == "approved",
+                        onClick = { appStatusFilter = "approved" },
+                        label = { Text("অনুমোদিত ($approvedAppsCount)") }
+                    )
+                    FilterChip(
+                        selected = appStatusFilter == "rejected",
+                        onClick = { appStatusFilter = "rejected" },
+                        label = { Text("বাতিল ($rejectedAppsCount)") }
+                    )
+                    FilterChip(
+                        selected = appStatusFilter == "all",
+                        onClick = { appStatusFilter = "all" },
+                        label = { Text("সব (${joinApplications.size})") }
+                    )
+                }
+
+                val filteredApps = joinApplications.filter { appStatusFilter == "all" || it.status == appStatusFilter }
+                if (filteredApps.isEmpty()) {
                     LazyColumn(contentPadding = PaddingValues(16.dp)) {
                         item {
                             BengaliEmptyState(
                                 icon = Icons.Outlined.PersonAdd,
-                                title = "কোনো যোগদানের আবেদন নেই",
-                                subtitle = "সদস্য বা স্বেচ্ছাসেবক হওয়ার নতুন আবেদন এখানে দেখা যাবে।"
+                                title = if (appStatusFilter == "pending") "কোনো অপেক্ষমাণ আবেদন নেই" else "কোনো যোগদানের আবেদন নেই",
+                                subtitle = "সাধারণ ব্যবহারকারীরা স্বেচ্ছাসেবক বা সাংগঠনিক সদস্য হওয়ার আবেদন করলে এখানে যাচাইয়ের জন্য দেখা যাবে।"
                             )
                         }
                     }
@@ -297,7 +341,10 @@ fun AdminPeoplePane(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(joinApplications, key = { it.id }) { app ->
+                        items(filteredApps, key = { it.id }) { app ->
+                            val submittedStr = app.createdAt?.toDate()?.let { d ->
+                                java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(d)
+                            }.orEmpty()
                             EmbossedCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -307,17 +354,10 @@ fun AdminPeoplePane(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(app.applicantName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                         Text(
-                                            "${if (app.applyType == "member") "সদস্য আবেদন" else "স্বেচ্ছাসেবক আবেদন"} • রক্ত: ${app.bloodGroup}",
+                                            "${if (app.applyType == "member") "সাংগঠনিক সদস্য আবেদন" else "স্বেচ্ছাসেবক আবেদন"} • রক্ত: ${app.bloodGroup.ifBlank { "অজানা" }}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
-                                        Text("ফোন: ${app.phone} • ${app.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        if (app.skills.isNotBlank()) {
-                                            Text("দক্ষতা: ${app.skills}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                        if (app.reason.isNotBlank()) {
-                                            Text("মন্তব্য: ${app.reason}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
                                     }
                                     StatusPill(
                                         label = joinStatusLabel(app.status),
@@ -328,28 +368,59 @@ fun AdminPeoplePane(
                                         }
                                     )
                                 }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text("ফোন: ${app.phone.ifBlank { "দেওয়া হয়নি" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                if (app.email.isNotBlank()) {
+                                    Text("ইমেইল: ${app.email}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (app.address.isNotBlank()) {
+                                    Text("ঠিকানা: ${app.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (app.skills.isNotBlank()) {
+                                    Text("দক্ষতা: ${app.skills}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                if (app.availability.isNotBlank()) {
+                                    Text("সময়: ${app.availability}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                if (app.reason.isNotBlank()) {
+                                    Text("আবেদনের কারণ: ${app.reason}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (submittedStr.isNotBlank()) {
+                                    Text("আবেদনের সময়: $submittedStr", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+
                                 if (app.status == "pending") {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         AnimatedOutlinedButton(
-                                            text = "অনুমোদন",
-                                            onClick = { onProcessJoinApplication(app, true) },
+                                            text = "যাচাই ও অনুমোদন",
+                                            onClick = { reviewingApp = app },
                                             icon = Icons.Outlined.CheckCircle,
                                             filledTint = true,
                                             accentColor = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f).testTag("approve_join_app_${app.id}")
                                         )
                                         AnimatedOutlinedButton(
                                             text = "প্রত্যাখ্যান",
-                                            onClick = { onProcessJoinApplication(app, false) },
+                                            onClick = { onProcessJoinApplication(app, false, app.applyType, "") },
                                             icon = Icons.Outlined.Close,
                                             accentColor = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f).testTag("reject_join_app_${app.id}")
                                         )
                                     }
+                                } else if (app.status == "approved") {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    AnimatedOutlinedButton(
+                                        text = "অফিসিয়াল স্মার্ট আইডি কার্ড",
+                                        onClick = { idCardApplication = app },
+                                        icon = Icons.Outlined.Badge,
+                                        filledTint = true,
+                                        accentColor = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                             }
                         }
@@ -377,8 +448,8 @@ fun AdminPeoplePane(
             initial = editingVolunteer,
             orgConfig = orgConfig,
             onDismiss = { showVolunteerForm = false },
-            onSave = { id, name, photo, phone, skills, avail, bg, joinDate, st ->
-                onSaveVolunteer(id, name, photo, phone, skills, avail, bg, joinDate, st)
+            onSave = { id, name, photo, phone, skills, avail, bg, joinDate, addr, st ->
+                onSaveVolunteer(id, name, photo, phone, skills, avail, bg, joinDate, addr, st)
                 showVolunteerForm = false
             }
         )
@@ -396,16 +467,34 @@ fun AdminPeoplePane(
         )
     }
 
+    reviewingApp?.let { app ->
+        ApproveJoinApplicationDialog(
+            app = app,
+            positions = orgConfig.positions.ifEmpty { AppConstants.DEFAULT_POSITIONS },
+            onDismiss = { reviewingApp = null },
+            onConfirm = { approvedType, assignedPosition ->
+                onProcessJoinApplication(app, true, approvedType, assignedPosition)
+                reviewingApp = null
+            }
+        )
+    }
+
     idCardMember?.let { m ->
         DigitalIdCardDialog(
             name = m.name,
-            roleOrPosition = m.position.ifBlank { "সদস্য" },
+            roleOrPosition = m.position.ifBlank { "কার্যকরী সদস্য" },
             bloodGroup = m.bloodGroup,
             phone = m.phone,
             memberCode = m.id,
             photoUrl = m.photoURL,
             statusLabel = if (m.status == "active") "সক্রিয়" else "নিষ্ক্রিয়",
-            extraLine = if (m.joiningDate.isNotBlank()) "যোগদান: ${m.joiningDate}" else "",
+            extraLine = "",
+            email = m.email,
+            address = m.address,
+            joiningDate = m.joiningDate,
+            cardTypeLabel = "সদস্য কার্ড",
+            orgName = orgConfig.name,
+            orgTagline = orgConfig.tagline,
             onDismiss = { idCardMember = null }
         )
     }
@@ -419,10 +508,160 @@ fun AdminPeoplePane(
             memberCode = v.id,
             photoUrl = v.photoURL,
             statusLabel = if (v.status == "active") "সক্রিয়" else "নিষ্ক্রিয়",
-            extraLine = "কার্যক্রম: ${v.eventsParticipated}টি • ${v.totalHours} ঘণ্টা",
+            extraLine = buildList {
+                if (v.skills.isNotBlank()) add("দক্ষতা: ${v.skills}")
+                add("কার্যক্রম: ${v.eventsParticipated}টি • ${v.totalHours} ঘণ্টা")
+            }.joinToString(" • "),
+            address = v.address,
+            joiningDate = v.joiningDate,
+            cardTypeLabel = "স্বেচ্ছাসেবক কার্ড",
+            orgName = orgConfig.name,
+            orgTagline = orgConfig.tagline,
             onDismiss = { idCardVolunteer = null }
         )
     }
+
+    idCardApplication?.let { app ->
+        val isMem = app.applyType == "member"
+        val joinDate = app.updatedAt?.toDate()?.let { d ->
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(d)
+        }.orEmpty()
+        DigitalIdCardDialog(
+            name = app.applicantName,
+            roleOrPosition = if (isMem) "কার্যকরী সদস্য" else "সক্রিয় স্বেচ্ছাসেবক",
+            bloodGroup = app.bloodGroup,
+            phone = app.phone,
+            memberCode = app.applicantUid.ifBlank { app.id },
+            photoUrl = "",
+            statusLabel = "সক্রিয়",
+            extraLine = app.skills.takeIf { it.isNotBlank() }?.let { "দক্ষতা: $it" }.orEmpty(),
+            email = app.email,
+            address = app.address,
+            joiningDate = joinDate,
+            cardTypeLabel = if (isMem) "সদস্য কার্ড" else "স্বেচ্ছাসেবক কার্ড",
+            orgName = orgConfig.name,
+            orgTagline = orgConfig.tagline,
+            onDismiss = { idCardApplication = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ApproveJoinApplicationDialog(
+    app: JoinApplication,
+    positions: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit
+) {
+    var selectedType by remember(app.id) { mutableStateOf(app.applyType.ifBlank { "volunteer" }) }
+    val defaultPosForType = { type: String ->
+        if (type == "member") (positions.firstOrNull() ?: "কার্যকরী সদস্য") else "সক্রিয় স্বেচ্ছাসেবক"
+    }
+    var assignedPosition by remember(app.id) { mutableStateOf(defaultPosForType(selectedType)) }
+    var posMenuExpanded by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("আবেদন যাচাই ও পদবী নির্ধারণ") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "${app.applicantName} • ফোন: ${app.phone} • রক্ত: ${app.bloodGroup}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (app.address.isNotBlank()) {
+                    Text("ঠিকানা: ${app.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (app.skills.isNotBlank()) {
+                    Text("দক্ষতা: ${app.skills}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                if (app.reason.isNotBlank()) {
+                    Text("কারণ: ${app.reason}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                Text("অনুমোদিত ধরন:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedType == "volunteer",
+                        onClick = {
+                            selectedType = "volunteer"
+                            if (assignedPosition == defaultPosForType("member")) {
+                                assignedPosition = defaultPosForType("volunteer")
+                            }
+                        },
+                        label = { Text("স্বেচ্ছাসেবক") }
+                    )
+                    FilterChip(
+                        selected = selectedType == "member",
+                        onClick = {
+                            selectedType = "member"
+                            if (assignedPosition == defaultPosForType("volunteer")) {
+                                assignedPosition = defaultPosForType("member")
+                            }
+                        },
+                        label = { Text("সাংগঠনিক সদস্য") }
+                    )
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = posMenuExpanded,
+                    onExpandedChange = { posMenuExpanded = !posMenuExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = assignedPosition,
+                        onValueChange = { assignedPosition = it },
+                        label = { Text("সংগঠনে প্রদত্ত পদবী *") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(posMenuExpanded) },
+                        singleLine = true,
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth()
+                    )
+                    val suggestions = (listOf("সক্রিয় স্বেচ্ছাসেবক", "কার্যকরী সদস্য") + positions).distinct()
+                    ExposedDropdownMenu(
+                        expanded = posMenuExpanded,
+                        onDismissRequest = { posMenuExpanded = false }
+                    ) {
+                        suggestions.forEach { suggestion ->
+                            DropdownMenuItem(
+                                text = { Text(suggestion) },
+                                onClick = {
+                                    assignedPosition = suggestion
+                                    posMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "অনুমোদন করলে আবেদনকারীর প্রোফাইলে এই পদবী যুক্ত হবে এবং স্বয়ংক্রিয় স্বাক্ষর ও নীল সিলযুক্ত অফিসিয়াল স্মার্ট আইডি কার্ড সক্রিয় হবে।",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val finalPos = assignedPosition.trim().ifBlank { defaultPosForType(selectedType) }
+                    onConfirm(selectedType, finalPos)
+                },
+                modifier = Modifier.testTag("confirm_approve_join_app_btn")
+            ) {
+                Text("অনুমোদন করুন", color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("বাতিল", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    )
 }
 
 @Composable

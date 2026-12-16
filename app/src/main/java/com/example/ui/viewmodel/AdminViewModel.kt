@@ -198,10 +198,11 @@ class AdminViewModel(
         availability: String,
         bloodGroup: String,
         joiningDate: String,
+        address: String,
         status: String,
         onDone: () -> Unit = {}
     ) = launchAdminAction("স্বেচ্ছাসেবকের তথ্য সংরক্ষিত হয়েছে।", onDone) {
-        adminRepo.saveVolunteer(volunteerId, name, photoURL, phone, skills, availability, bloodGroup, joiningDate, status)
+        adminRepo.saveVolunteer(volunteerId, name, photoURL, phone, skills, availability, bloodGroup, joiningDate, address, status)
     }
 
     fun deleteVolunteer(volunteerId: String) = launchAdminAction("স্বেচ্ছাসেবক মুছে ফেলা হয়েছে।") {
@@ -328,10 +329,14 @@ class AdminViewModel(
         adminRepo.logVolunteerAttendance(volunteer, activityTitle, date, hours, remarks)
     }
 
-    fun processJoinApplication(app: JoinApplication, approve: Boolean) =
-        launchAdminAction(if (approve) "আবেদন অনুমোদিত হয়েছে।" else "আবেদন প্রত্যাখ্যান করা হয়েছে।") {
-            adminRepo.processJoinApplication(app, approve)
-        }
+    fun processJoinApplication(
+        app: JoinApplication,
+        approve: Boolean,
+        approvedType: String = app.applyType,
+        assignedPosition: String = ""
+    ) = launchAdminAction(if (approve) "আবেদন অনুমোদিত ও পদবী যুক্ত হয়েছে।" else "আবেদন প্রত্যাখ্যান করা হয়েছে।") {
+        adminRepo.processJoinApplication(app, approve, approvedType, assignedPosition)
+    }
 
     fun sendContributionReminder(contribution: MemberContribution) =
         launchAdminAction("বকেয়া চাঁদার নোটিফিকেশন পাঠানো হয়েছে।") {

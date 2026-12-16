@@ -21,7 +21,7 @@ data class UserProfile(
     val role: String = AppConstants.ROLE_MEMBER,
     val permissions: List<String> = emptyList(),
     val status: String = AppConstants.STATUS_ACTIVE,
-    val position: String = "সাধারণ সদস্য",
+    val position: String = "",
     val bloodGroup: String = "",
     val address: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -32,6 +32,14 @@ data class UserProfile(
 
     val isAdminOrAbove: Boolean
         get() = isSuperAdmin || (role == AppConstants.ROLE_ADMIN && status == AppConstants.STATUS_ACTIVE)
+
+    val officialPosition: String
+        get() = position.trim().takeIf {
+            it.isNotBlank() && (isAdminOrAbove || it != "সাধারণ সদস্য")
+        }.orEmpty()
+
+    fun canAccessOfficialIdCard(myJoinApps: List<JoinApplication> = emptyList()): Boolean =
+        isAdminOrAbove || officialPosition.isNotBlank() || myJoinApps.any { it.status == "approved" }
 
     fun hasPermission(perm: String): Boolean =
         isSuperAdmin || (isAdminOrAbove && permissions.contains(perm))
@@ -82,6 +90,7 @@ data class Volunteer(
     val availability: String = "",
     val bloodGroup: String = "",
     val joiningDate: String = "",
+    val address: String = "",
     val status: String = AppConstants.STATUS_ACTIVE,
     val linkedUid: String = "",
     val eventsParticipated: Long = 0L,

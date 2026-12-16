@@ -1,0 +1,931 @@
+package com.example.ui.components
+
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.core.DigitalIdCardData
+import com.example.core.IdCardArtworkRenderer
+import com.example.core.tr
+
+private val IdWhite = Color(0xFFFFFFFF)
+private val IdPaper = Color(0xFFFAFBF7)
+private val IdFrameBorder = Color(0xFF334155)
+private val IdEmerald = Color(0xFF0A7D3B)
+private val IdEmeraldDark = Color(0xFF065A2A)
+private val IdTrustBlue = Color(0xFF1241A8)
+private val IdGold = Color(0xFFD97706)
+private val IdCrimson = Color(0xFFC62828)
+private val IdInk = Color(0xFF0F172A)
+private val IdMuted = Color(0xFF475569)
+private val IdBorder = Color(0xFFCBD5E1)
+
+private const val BD_NID_ASPECT_RATIO = 85.60f / 53.98f // Exact ISO CR-80 Bangladesh NID ratio (1.5858)
+
+@Composable
+fun IdCardFrontView(
+    data: DigitalIdCardData,
+    qrImageBitmap: ImageBitmap?,
+    onQrClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isActive = data.statusLabel.contains("সক্রিয়") || data.statusLabel.equals("Active", ignoreCase = true)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = IdPaper,
+        border = BorderStroke(1.2.dp, IdBorder),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(BD_NID_ASPECT_RATIO)
+            .testTag("id_card_front")
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(5.dp)
+        ) {
+            val s = (maxWidth.value / 330f).coerceIn(0.72f, 1.85f)
+            val fontScaleSafe = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            fun cardSp(base: Float) = ((base * s) / fontScaleSafe).sp
+
+            // Classic Bangladesh NID inset hairline rectangle frame
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFCFCFA))
+                    .border(0.95.dp, IdFrameBorder)
+            ) {
+                // Center pale circular emblem watermark (exact classic NID background emblem)
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val cx = size.width * 0.56f
+                    val cy = size.height * 0.62f
+                    val r = size.minDimension * 0.30f
+                    drawCircle(
+                        color = IdGold.copy(alpha = 0.085f),
+                        radius = r,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 7.dp.toPx())
+                    )
+                    drawCircle(
+                        color = IdEmerald.copy(alpha = 0.065f),
+                        radius = r * 0.68f,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+                    drawCircle(
+                        color = IdGold.copy(alpha = 0.05f),
+                        radius = r * 0.42f,
+                        center = Offset(cx, cy)
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Classic 3-Line Centered Bangladesh NID Header + Circular Seal Left
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((46f * s).dp)
+                            .padding(horizontal = (7f * s).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = IdWhite,
+                            border = BorderStroke(1.2.dp, IdCrimson.copy(alpha = 0.78f)),
+                            modifier = Modifier.size((30f * s).dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.org_logo),
+                                contentDescription = data.orgName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(1.5.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width((6f * s).dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = data.orgName,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = cardSp(11.5f),
+                                    lineHeight = cardSp(13.2f)
+                                ),
+                                color = IdInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "${data.appTitle} • সেবামূলক ও স্বেচ্ছাসেবী সংস্থা",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = cardSp(7.8f),
+                                    lineHeight = cardSp(9.8f)
+                                ),
+                                color = IdEmerald,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "OFFICIAL ID CARD",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = cardSp(8.2f),
+                                        lineHeight = cardSp(10f)
+                                    ),
+                                    color = IdCrimson
+                                )
+                                Text(
+                                    text = "  /  ${data.cardTypeLabel} পরিচয় পত্র",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = cardSp(8.2f),
+                                        lineHeight = cardSp(10f)
+                                    ),
+                                    color = IdInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Crisp Full-Width Header Rule
+                    HorizontalDivider(thickness = 0.95.dp, color = IdFrameBorder)
+
+                    // Classic Two-Column NID Front Body
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = (8f * s).dp, vertical = (5f * s).dp),
+                        horizontalArrangement = Arrangement.spacedBy((9f * s).dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        // Left Column: Portrait Photo + Crisp HD QR Code directly below
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy((4.5f * s).dp),
+                            modifier = Modifier.width((68f * s).dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape((2.5f * s).dp),
+                                color = IdWhite,
+                                border = BorderStroke(0.9.dp, IdMuted),
+                                modifier = Modifier
+                                    .width((64f * s).dp)
+                                    .height((78f * s).dp)
+                            ) {
+                                if (data.photoUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = data.photoUrl,
+                                        contentDescription = data.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(1.5.dp)
+                                    )
+                                } else {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Person,
+                                            contentDescription = data.name,
+                                            tint = IdEmerald,
+                                            modifier = Modifier.size((32f * s).dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (qrImageBitmap != null) {
+                                Surface(
+                                    shape = RoundedCornerShape((2.5f * s).dp),
+                                    color = IdWhite,
+                                    border = BorderStroke(0.85.dp, IdFrameBorder),
+                                    modifier = Modifier.clickable(onClick = onQrClick)
+                                ) {
+                                    Image(
+                                        bitmap = qrImageBitmap,
+                                        contentDescription = tr("যাচাইযোগ্য QR কোড", "Verifiable QR Code"),
+                                        filterQuality = FilterQuality.None,
+                                        modifier = Modifier
+                                            .size((54f * s).dp)
+                                            .padding((2f * s).dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Right Column: Classic NID Label : Value Rows
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy((2.8f * s).dp)) {
+                                ClassicNidFieldRow(
+                                    label = tr("নাম:", "নাম:"),
+                                    value = data.name,
+                                    valueColor = IdInk,
+                                    valueSize = cardSp(11.5f),
+                                    labelSize = cardSp(9.4f),
+                                    labelWidthDp = (54f * s).dp,
+                                    boldValue = true
+                                )
+                                ClassicNidFieldRow(
+                                    label = tr("পদবি:", "Role:"),
+                                    value = data.roleOrPosition,
+                                    valueColor = IdEmeraldDark,
+                                    valueSize = cardSp(10.0f),
+                                    labelSize = cardSp(9.0f),
+                                    labelWidthDp = (54f * s).dp,
+                                    boldValue = true
+                                )
+                                ClassicNidFieldRow(
+                                    label = tr("অবস্থা:", "Status:"),
+                                    value = "${data.cardTypeLabel}  •  ● ${data.statusLabel}",
+                                    valueColor = if (isActive) IdEmerald else IdCrimson,
+                                    valueSize = cardSp(8.9f),
+                                    labelSize = cardSp(8.9f),
+                                    labelWidthDp = (54f * s).dp,
+                                    boldValue = true
+                                )
+                                if (data.phone.isNotBlank()) {
+                                    ClassicNidFieldRow(
+                                        label = tr("মোবাইল:", "Mobile:"),
+                                        value = data.phone,
+                                        valueColor = IdInk,
+                                        valueSize = cardSp(9.1f),
+                                        labelSize = cardSp(8.9f),
+                                        labelWidthDp = (54f * s).dp,
+                                        boldValue = false
+                                    )
+                                }
+                                if (data.joiningDate.isNotBlank()) {
+                                    ClassicNidFieldRow(
+                                        label = tr("ইস্যু তারিখ:", "Issue Date:"),
+                                        value = data.joiningDate,
+                                        valueColor = IdCrimson,
+                                        valueSize = cardSp(9.2f),
+                                        labelSize = cardSp(8.9f),
+                                        labelWidthDp = (54f * s).dp,
+                                        boldValue = true
+                                    )
+                                }
+                            }
+
+                            // Prominent Crimson ID NO line at the bottom (exact classic BD NID bottom row)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy((6f * s).dp),
+                                modifier = Modifier.padding(bottom = (2f * s).dp)
+                            ) {
+                                Text(
+                                    text = "ID NO:",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = cardSp(11.0f)
+                                    ),
+                                    color = IdInk
+                                )
+                                Text(
+                                    text = data.displayIdCode,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = cardSp(12.0f),
+                                        letterSpacing = 0.7.sp
+                                    ),
+                                    color = IdCrimson,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClassicNidFieldRow(
+    label: String,
+    value: String,
+    valueColor: Color,
+    valueSize: androidx.compose.ui.unit.TextUnit,
+    labelSize: androidx.compose.ui.unit.TextUnit,
+    labelWidthDp: androidx.compose.ui.unit.Dp,
+    boldValue: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = labelSize,
+                fontWeight = FontWeight.Medium
+            ),
+            color = IdMuted,
+            modifier = Modifier.width(labelWidthDp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = valueSize,
+                fontWeight = if (boldValue) FontWeight.ExtraBold else FontWeight.SemiBold
+            ),
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+fun IdCardBackView(
+    data: DigitalIdCardData,
+    signatureBitmap: Bitmap?,
+    onEditSignature: () -> Unit,
+    onEditAddress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val autoSignatureBitmap = remember(data.name, signatureBitmap) {
+        (signatureBitmap ?: IdCardArtworkRenderer.renderAutoNameSignatureBitmap(data.name, 640, 220)).asImageBitmap()
+    }
+    val adminSignatureBitmap = remember {
+        IdCardArtworkRenderer.renderAuthorityAdminSignatureBitmap(640, 220).asImageBitmap()
+    }
+    val blueOrgSealBitmap = remember(data.orgName, data.appTitle) {
+        IdCardArtworkRenderer.renderBlueOrgSealBitmap(data.orgName, data.appTitle, 380).asImageBitmap()
+    }
+    val pdf417Bitmap = remember(data.qrPayload) {
+        IdCardArtworkRenderer.renderPdf417BarcodeBitmap(data.qrPayload, 1120, 180).asImageBitmap()
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = IdPaper,
+        border = BorderStroke(1.2.dp, IdBorder),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(BD_NID_ASPECT_RATIO)
+            .testTag("id_card_back")
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(5.dp)
+        ) {
+            val s = (maxWidth.value / 330f).coerceIn(0.72f, 1.85f)
+            val fontScaleSafe = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            fun cardSp(base: Float) = ((base * s) / fontScaleSafe).sp
+
+            // Classic Bangladesh NID Back Inset Hairline Frame
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFCFCFA))
+                    .border(0.95.dp, IdFrameBorder)
+            ) {
+                // Section 1: Notice + Address + Blood Group
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = (8f * s).dp, vertical = (3.5f * s).dp),
+                    verticalArrangement = Arrangement.spacedBy((2f * s).dp)
+                ) {
+                    Text(
+                        text = tr(
+                            "এই কার্ডটি ${data.orgName} (${data.appTitle})-এর সম্পত্তি। কার্ডটি ব্যবহারকারী ব্যতীত অন্য কোথাও পাওয়া গেলে নিকটস্থ অফিসে জমা দেয়ার জন্য অনুরোধ করা হলো।",
+                            "This card is property of ${data.orgName} (${data.appTitle}). If found, please return to the nearest organization office."
+                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = cardSp(7.2f),
+                            lineHeight = cardSp(8.8f),
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = IdInk,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    // Address Row (tappable to customize)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onEditAddress),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = tr("ঠিকানা:", "Address:"),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = cardSp(8.0f),
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = IdInk
+                        )
+                        Spacer(modifier = Modifier.width((4f * s).dp))
+                        Text(
+                            text = data.address.ifBlank {
+                                tr("কুমিল্লা, বাংলাদেশ (ট্যাপ করে ঠিকানা লিখুন)", "Cumilla, Bangladesh (Tap to edit)")
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = cardSp(8.0f),
+                                lineHeight = cardSp(9.8f),
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (data.address.isNotBlank()) IdInk else IdMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = tr("ঠিকানা পরিবর্তন", "Edit Address"),
+                            tint = IdMuted,
+                            modifier = Modifier.size((10f * s).dp)
+                        )
+                    }
+
+                    // Blood Group & Optional Email
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = tr("রক্তের গ্রুপ:", "Blood Group:"),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = cardSp(8.0f),
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = IdInk
+                            )
+                            Spacer(modifier = Modifier.width((4f * s).dp))
+                            Text(
+                                text = data.bloodGroup.ifBlank { "N/A" },
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = cardSp(9.4f),
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = IdCrimson
+                            )
+                        }
+                        if (data.email.isNotBlank()) {
+                            Text(
+                                text = data.email,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = cardSp(7.2f)),
+                                color = IdMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = (6f * s).dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.85.dp, color = IdFrameBorder)
+
+                // Section 2: Cardholder Signature + Authority ADMIN Signature + Blue Circular Seal + Issue Date
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = (8f * s).dp, vertical = (2.5f * s).dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy((8f * s).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left: Cardholder Name-Based Signature (tappable to draw custom)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .fillMaxSize()
+                                .clickable(onClick = onEditSignature)
+                                .testTag("edit_signature_box")
+                        ) {
+                            Image(
+                                bitmap = autoSignatureBitmap,
+                                contentDescription = tr("কার্ডধারীর স্বাক্ষর", "Holder Signature"),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                            Text(
+                                text = tr("কার্ডধারীর স্বাক্ষর", "Holder Signature"),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = cardSp(7.0f),
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = IdMuted,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Right: Authority "ADMIN" Signature + Blue Circular Org Seal
+                        Box(
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .fillMaxSize()
+                        ) {
+                            Image(
+                                bitmap = adminSignatureBitmap,
+                                contentDescription = tr("কর্তৃপক্ষের স্বাক্ষর (ADMIN)", "Authority Signature (ADMIN)"),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(end = (30f * s).dp)
+                            )
+                            Image(
+                                bitmap = blueOrgSealBitmap,
+                                contentDescription = tr("${data.orgName}-এর নীল সিল", "Blue Seal of ${data.orgName}"),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size((39f * s).dp)
+                                    .align(Alignment.CenterEnd)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.7.dp, color = IdMuted.copy(alpha = 0.7f))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = (1.5f * s).dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr("প্রদানকারী কর্তৃপক্ষের স্বাক্ষর (ADMIN)", "Issuing Authority (ADMIN)"),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = cardSp(7.2f),
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = IdInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (data.joiningDate.isNotBlank()) {
+                            Text(
+                                text = "${tr("প্রদানের তারিখ", "Issue")}: ${data.joiningDate}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = cardSp(7.2f),
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = IdInk,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.85.dp, color = IdFrameBorder)
+
+                // Section 3: Full-Width Authentic PDF417 2D Barcode (classic Bangladesh NID back footer)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height((36f * s).dp)
+                        .background(IdWhite)
+                        .padding(horizontal = (7f * s).dp, vertical = (3f * s).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        bitmap = pdf417Bitmap,
+                        contentDescription = tr("যাচাইযোগ্য PDF417 বারকোড", "PDF417 Verification Barcode"),
+                        contentScale = ContentScale.FillBounds,
+                        filterQuality = FilterQuality.None,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SignaturePadDialog(
+    holderName: String,
+    onDismiss: () -> Unit,
+    onSaveBitmap: (Bitmap) -> Unit,
+    onClearSaved: () -> Unit
+) {
+    val strokes = remember { mutableStateListOf<List<Offset>>() }
+    var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var canvasSize by remember { mutableStateOf(IntSize(640, 240)) }
+    var drawTick by remember { mutableIntStateOf(0) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                tr("ডিজিটাল স্বাক্ষর আঁকুন", "Draw Digital Signature"),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    tr("নিচের সাদা বক্সে আঙুল দিয়ে '$holderName'-এর স্বাক্ষর আঁকুন।", "Draw signature for '$holderName' in the white box below."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = IdWhite,
+                    border = BorderStroke(1.5.dp, IdTrustBlue.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { canvasSize = it }
+                            .pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        currentStroke = listOf(offset)
+                                        drawTick++
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        currentStroke = currentStroke + change.position
+                                        drawTick++
+                                    },
+                                    onDragEnd = {
+                                        if (currentStroke.size > 1) {
+                                            strokes.add(currentStroke)
+                                        }
+                                        currentStroke = emptyList()
+                                        drawTick++
+                                    },
+                                    onDragCancel = {
+                                        currentStroke = emptyList()
+                                        drawTick++
+                                    }
+                                )
+                            }
+                    ) {
+                        // Read drawTick to ensure redraw on drag
+                        @Suppress("UNUSED_VARIABLE")
+                        val trigger = drawTick
+                        val strokeStyle = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        (strokes + listOfNotNull(currentStroke.takeIf { it.isNotEmpty() })).forEach { pts ->
+                            if (pts.size >= 2) {
+                                val path = Path().apply {
+                                    moveTo(pts.first().x, pts.first().y)
+                                    for (i in 1 until pts.size) {
+                                        lineTo(pts[i].x, pts[i].y)
+                                    }
+                                }
+                                drawPath(path, color = IdInk, style = strokeStyle)
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = {
+                        strokes.clear()
+                        currentStroke = emptyList()
+                        drawTick++
+                    }) {
+                        Text(tr("মুছে ফেলুন", "Clear Canvas"), color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = {
+                        onClearSaved()
+                        onDismiss()
+                    }) {
+                        Text(tr("নাম অনুযায়ী স্বয়ংক্রিয় রাখুন", "Use Auto Name Signature"), color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (strokes.isNotEmpty()) {
+                        val outW = 640
+                        val outH = 240
+                        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                        val c = AndroidCanvas(bmp)
+                        val sx = outW.toFloat() / canvasSize.width.coerceAtLeast(1)
+                        val sy = outH.toFloat() / canvasSize.height.coerceAtLeast(1)
+                        val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                            color = android.graphics.Color.parseColor("#0D3B99")
+                            style = AndroidPaint.Style.STROKE
+                            strokeWidth = 7f
+                            strokeCap = AndroidPaint.Cap.ROUND
+                            strokeJoin = AndroidPaint.Join.ROUND
+                        }
+                        strokes.forEach { pts ->
+                            if (pts.size >= 2) {
+                                val path = AndroidPath().apply {
+                                    moveTo(pts.first().x * sx, pts.first().y * sy)
+                                    for (i in 1 until pts.size) {
+                                        lineTo(pts[i].x * sx, pts[i].y * sy)
+                                    }
+                                }
+                                c.drawPath(path, p)
+                            }
+                        }
+                        onSaveBitmap(bmp)
+                    }
+                    onDismiss()
+                }
+            ) {
+                Text(tr("সংরক্ষণ করুন", "Save"), color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("বাতিল", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    )
+}
+
+@Composable
+fun AddressOverrideDialog(
+    currentAddress: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var addr by remember(currentAddress) { mutableStateOf(currentAddress) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(tr("আইডি কার্ডের ঠিকানা লিখুন", "Set ID Card Address")) },
+        text = {
+            OutlinedTextField(
+                value = addr,
+                onValueChange = { addr = it },
+                label = { Text(tr("পূর্ণ ঠিকানা", "Full Address")) },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(addr.trim())
+                onDismiss()
+            }) {
+                Text(tr("সংরক্ষণ", "Save"), color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("বাতিল", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    )
+}
+
+@Preview(showBackground = true, widthDp = 380)
+@Composable
+private fun IdCardFrontPreview() {
+    val sampleData = DigitalIdCardData(
+        name = "তারিকুল ইসলাম",
+        roleOrPosition = "সক্রিয় স্বেচ্ছাসেবক",
+        cardTypeLabel = "স্বেচ্ছাসেবক কার্ড",
+        bloodGroup = "O+",
+        phone = "01700000000",
+        address = "কান্দিরপাড়, কুমিল্লা",
+        memberCode = "CUMILLA001",
+        statusLabel = "সক্রিয়",
+        joiningDate = "2026-12-16"
+    )
+    Box(modifier = Modifier.padding(12.dp)) {
+        IdCardFrontView(data = sampleData, qrImageBitmap = null, onQrClick = {})
+    }
+}
+
+@Preview(showBackground = true, widthDp = 380)
+@Composable
+private fun IdCardBackPreview() {
+    val sampleData = DigitalIdCardData(
+        name = "তারিকুল ইসলাম",
+        roleOrPosition = "সক্রিয় স্বেচ্ছাসেবক",
+        cardTypeLabel = "স্বেচ্ছাসেবক কার্ড",
+        bloodGroup = "O+",
+        phone = "01700000000",
+        address = "কান্দিরপাড়, কুমিল্লা",
+        memberCode = "CUMILLA001",
+        statusLabel = "সক্রিয়",
+        joiningDate = "2026-12-16"
+    )
+    Box(modifier = Modifier.padding(12.dp)) {
+        IdCardBackView(
+            data = sampleData,
+            signatureBitmap = null,
+            onEditSignature = {},
+            onEditAddress = {}
+        )
+    }
+}
