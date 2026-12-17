@@ -73,6 +73,7 @@ import com.example.ui.theme.AmberWarm
 @Composable
 fun AdminPeoplePane(
     initialSubTab: Int = 0,
+    allUsers: List<com.example.data.model.UserProfile> = emptyList(),
     members: List<OrgMember>,
     volunteers: List<Volunteer>,
     volunteerLogs: List<VolunteerLog>,
@@ -479,20 +480,37 @@ fun AdminPeoplePane(
         )
     }
 
+    val todayFormatted = remember {
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date())
+    }
+
+    fun findLinkedUser(uid: String, phone: String): com.example.data.model.UserProfile? {
+        if (uid.isNotBlank()) {
+            allUsers.firstOrNull { it.uid == uid }?.let { return it }
+        }
+        val digits = phone.filter { it.isDigit() }
+        if (digits.length >= 6) {
+            return allUsers.firstOrNull { it.phone.filter { c -> c.isDigit() } == digits }
+        }
+        return null
+    }
+
     idCardMember?.let { m ->
+        val linkedUser = findLinkedUser(m.linkedUid, m.phone)
         DigitalIdCardDialog(
             name = m.name,
-            roleOrPosition = m.position.ifBlank { "কার্যকরী সদস্য" },
-            bloodGroup = m.bloodGroup,
-            phone = m.phone,
-            memberCode = m.id,
-            photoUrl = m.photoURL,
+            roleOrPosition = m.position.ifBlank { linkedUser?.position.orEmpty().ifBlank { "কার্যকরী সদস্য" } },
+            bloodGroup = m.bloodGroup.ifBlank { linkedUser?.bloodGroup.orEmpty() },
+            phone = m.phone.ifBlank { linkedUser?.phone.orEmpty() },
+            memberCode = m.linkedUid.ifBlank { m.id },
+            photoUrl = m.photoURL.ifBlank { linkedUser?.photoURL.orEmpty() },
             statusLabel = if (m.status == "active") "সক্রিয়" else "নিষ্ক্রিয়",
             extraLine = "",
-            email = m.email,
-            address = m.address,
-            joiningDate = m.joiningDate,
-            cardTypeLabel = "সদস্য কার্ড",
+            email = m.email.ifBlank { linkedUser?.email.orEmpty() },
+            dateOfBirth = m.dateOfBirth.ifBlank { linkedUser?.dateOfBirth.orEmpty() },
+            address = m.address.ifBlank { linkedUser?.address.orEmpty() },
+            joiningDate = m.joiningDate.ifBlank { todayFormatted },
+            cardTypeLabel = tr("সাংগঠনিক সদস্য আইডি", "Org Member ID"),
             orgName = orgConfig.name,
             orgTagline = orgConfig.tagline,
             onDismiss = { idCardMember = null }
@@ -500,21 +518,24 @@ fun AdminPeoplePane(
     }
 
     idCardVolunteer?.let { v ->
+        val linkedUser = findLinkedUser(v.linkedUid, v.phone)
         DigitalIdCardDialog(
             name = v.name,
-            roleOrPosition = "স্বেচ্ছাসেবক (${v.badgeLevel.ifBlank { "সক্রিয়" }})",
-            bloodGroup = v.bloodGroup,
-            phone = v.phone,
-            memberCode = v.id,
-            photoUrl = v.photoURL,
+            roleOrPosition = v.badgeLevel.ifBlank { linkedUser?.position.orEmpty().ifBlank { "সক্রিয় স্বেচ্ছাসেবক" } },
+            bloodGroup = v.bloodGroup.ifBlank { linkedUser?.bloodGroup.orEmpty() },
+            phone = v.phone.ifBlank { linkedUser?.phone.orEmpty() },
+            memberCode = v.linkedUid.ifBlank { v.id },
+            photoUrl = v.photoURL.ifBlank { linkedUser?.photoURL.orEmpty() },
             statusLabel = if (v.status == "active") "সক্রিয়" else "নিষ্ক্রিয়",
             extraLine = buildList {
                 if (v.skills.isNotBlank()) add("দক্ষতা: ${v.skills}")
                 add("কার্যক্রম: ${v.eventsParticipated}টি • ${v.totalHours} ঘণ্টা")
             }.joinToString(" • "),
-            address = v.address,
-            joiningDate = v.joiningDate,
-            cardTypeLabel = "স্বেচ্ছাসেবক কার্ড",
+            email = linkedUser?.email.orEmpty(),
+            dateOfBirth = v.dateOfBirth.ifBlank { linkedUser?.dateOfBirth.orEmpty() },
+            address = v.address.ifBlank { linkedUser?.address.orEmpty() },
+            joiningDate = v.joiningDate.ifBlank { todayFormatted },
+            cardTypeLabel = tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID"),
             orgName = orgConfig.name,
             orgTagline = orgConfig.tagline,
             onDismiss = { idCardVolunteer = null }
@@ -523,22 +544,26 @@ fun AdminPeoplePane(
 
     idCardApplication?.let { app ->
         val isMem = app.applyType == "member"
+        val linkedUser = findLinkedUser(app.applicantUid, app.phone)
         val joinDate = app.updatedAt?.toDate()?.let { d ->
-            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(d)
-        }.orEmpty()
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(d)
+        }.orEmpty().ifBlank { todayFormatted }
         DigitalIdCardDialog(
             name = app.applicantName,
-            roleOrPosition = if (isMem) "কার্যকরী সদস্য" else "সক্রিয় স্বেচ্ছাসেবক",
-            bloodGroup = app.bloodGroup,
-            phone = app.phone,
+            roleOrPosition = linkedUser?.officialPosition.orEmpty().ifBlank {
+                if (isMem) "কার্যকরী সদস্য" else "সক্রিয় স্বেচ্ছাসেবক"
+            },
+            bloodGroup = app.bloodGroup.ifBlank { linkedUser?.bloodGroup.orEmpty() },
+            phone = app.phone.ifBlank { linkedUser?.phone.orEmpty() },
             memberCode = app.applicantUid.ifBlank { app.id },
-            photoUrl = "",
+            photoUrl = linkedUser?.photoURL.orEmpty(),
             statusLabel = "সক্রিয়",
             extraLine = app.skills.takeIf { it.isNotBlank() }?.let { "দক্ষতা: $it" }.orEmpty(),
-            email = app.email,
-            address = app.address,
+            email = app.email.ifBlank { linkedUser?.email.orEmpty() },
+            dateOfBirth = app.dateOfBirth.ifBlank { linkedUser?.dateOfBirth.orEmpty() },
+            address = app.address.ifBlank { linkedUser?.address.orEmpty() },
             joiningDate = joinDate,
-            cardTypeLabel = if (isMem) "সদস্য কার্ড" else "স্বেচ্ছাসেবক কার্ড",
+            cardTypeLabel = if (isMem) tr("সাংগঠনিক সদস্য আইডি", "Org Member ID") else tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID"),
             orgName = orgConfig.name,
             orgTagline = orgConfig.tagline,
             onDismiss = { idCardApplication = null }

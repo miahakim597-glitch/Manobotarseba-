@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bloodtype
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PlusOne
@@ -92,6 +93,7 @@ fun BloodDonationPane(
     onSaveBloodDonor: (String?, String, String, String, String, Long, String, String, () -> Unit) -> Unit,
     onSaveBloodRequest: (String?, String, String, String, String, String, Long, String, String, () -> Unit) -> Unit,
     onUpdateBloodRequestStatus: (String, String) -> Unit,
+    onDeleteBloodRequest: (String) -> Unit = {},
     onSendTargetedBloodAlert: (String, String, String, String, Long, String, String, () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -276,7 +278,8 @@ fun BloodDonationPane(
                         req.id
                     ) {}
                 },
-                onUpdateStatus = onUpdateBloodRequestStatus
+                onUpdateStatus = onUpdateBloodRequestStatus,
+                onDeleteRequest = onDeleteBloodRequest
             )
         } else {
             BloodDonorsList(
@@ -373,8 +376,10 @@ private fun BloodRequestsList(
     onCall: (String) -> Unit,
     onShare: (BloodRequest) -> Unit,
     onAlertDonors: (BloodRequest) -> Unit,
-    onUpdateStatus: (String, String) -> Unit
+    onUpdateStatus: (String, String) -> Unit,
+    onDeleteRequest: (String) -> Unit
 ) {
+    var requestToDelete by remember { mutableStateOf<BloodRequest?>(null) }
     when (bloodRequestsState) {
         is UiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
             CircularProgressIndicator(color = MaterialTheme.colorScheme.tertiary)
@@ -467,22 +472,77 @@ private fun BloodRequestsList(
                                     )
                                 }
                             }
-                            val canClose = (req.requesterUid == userProfile?.uid || userProfile?.hasPermission("manage_blood") == true) && req.status == "open"
-                            if (canClose) {
+                            val canManageReq = req.requesterUid == userProfile?.uid ||
+                                userProfile?.hasPermission("manage_blood") == true ||
+                                userProfile?.isSuperAdmin == true
+                            val canClose = canManageReq && req.status == "open"
+                            if (canClose || canManageReq) {
                                 Spacer(modifier = Modifier.height(6.dp))
-                                AnimatedOutlinedButton(
-                                    text = tr("রক্ত সংগ্রহ সম্পন্ন হিসেবে চিহ্নিত করুন", "Mark as Fulfilled"),
-                                    onClick = { onUpdateStatus(req.id, "fulfilled") },
-                                    icon = Icons.Outlined.CheckCircle,
-                                    accentColor = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (canClose) {
+                                        AnimatedOutlinedButton(
+                                            text = tr("সংগ্রহ সম্পন্ন", "Mark Fulfilled"),
+                                            onClick = { onUpdateStatus(req.id, "fulfilled") },
+                                            icon = Icons.Outlined.CheckCircle,
+                                            accentColor = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (canManageReq) {
+                                        AnimatedOutlinedButton(
+                                            text = tr("অনুরোধ মুছুন", "Delete"),
+                                            onClick = { requestToDelete = req },
+                                            icon = Icons.Outlined.Delete,
+                                            accentColor = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("delete_blood_request_${req.id}")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    requestToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { requestToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(tr("রক্তের অনুরোধ মুছে ফেলবেন?", "Delete Blood Request?")) },
+            text = {
+                Text(
+                    text = tr(
+                        "${target.patientName} (${target.bloodGroup})-এর রক্তের অনুরোধটি স্থায়ীভাবে মুছে যাবে।",
+                        "This blood request for ${target.patientName} (${target.bloodGroup}) will be permanently deleted."
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val id = target.id
+                        requestToDelete = null
+                        onDeleteRequest(id)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_blood_request_btn")
+                ) {
+                    Text(tr("মুছুন", "Delete"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { requestToDelete = null }) {
+                    Text(tr("বাতিল", "Cancel"))
+                }
+            }
+        )
     }
 }
 

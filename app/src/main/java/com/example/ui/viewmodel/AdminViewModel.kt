@@ -101,6 +101,58 @@ class AdminViewModel(
             { adminRepo.observeBeneficiaries() }
         )
 
+    val allNotifications: StateFlow<List<com.example.data.model.AppNotification>> =
+        permissionStream(
+            { it.isAdminOrAbove },
+            { orgRepo.observeAllNotificationsForAdmin() }
+        )
+
+    private var lastAdminAutoPurgeAtMs: Long = 0L
+    private var lastCheckedMidnightMs: Long = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
+
+    private fun purgeExpiredSilent(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastAdminAutoPurgeAtMs < 45_000L) return
+        lastAdminAutoPurgeAtMs = now
+        viewModelScope.launch {
+            orgRepo.purgeExpiredNotificationsBeforeMidnightAdmin(now)
+        }
+    }
+
+    fun refreshNotificationsAutoPurge() {
+        val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
+        val dayChanged = todayMidnight != lastCheckedMidnightMs
+        lastCheckedMidnightMs = todayMidnight
+        purgeExpiredSilent(force = dayChanged)
+    }
+
+    fun autoPurgeIfExpired(list: List<com.example.data.model.AppNotification>) {
+        val now = System.currentTimeMillis()
+        if (list.any { !com.example.core.NotificationRetention.isActiveToday(it, now) }) {
+            purgeExpiredSilent(force = false)
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            profileFlow.collect { profile ->
+                if (profile != null && profile.isAdminOrAbove) {
+                    purgeExpiredSilent(force = true)
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
+                if (todayMidnight != lastCheckedMidnightMs) {
+                    lastCheckedMidnightMs = todayMidnight
+                    purgeExpiredSilent(force = true)
+                }
+            }
+        }
+    }
+
     val financialSummary: StateFlow<FinancialSummary> = combine(
         allContributions,
         donations,
@@ -126,6 +178,43 @@ class AdminViewModel(
             res.onSuccess {
                 _feedback.value = successMsg
                 onDone()
+            }.onFailure { err ->
+                _feedback.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
+    fun sendNotification(
+        title: String,
+        body: String,
+        type: String,
+        targetUid: String,
+        onDone: () -> Unit = {}
+    ) = launchAdminAction("বিজ্ঞপ্তি পাঠানো হয়েছে।", onDone) {
+        orgRepo.sendBroadcastNotificationAdmin(title, body, type, targetUid)
+    }
+
+    fun deleteNotification(notificationId: String) =
+        launchAdminAction("বিজ্ঞপ্তি মুছে ফেলা হয়েছে।") {
+            orgRepo.deleteNotification(notificationId)
+        }
+
+    fun purgeExpiredNotifications() {
+        viewModelScope.launch {
+            val res = orgRepo.purgeExpiredNotificationsBeforeMidnightAdmin()
+            res.onSuccess { removed ->
+                _feedback.value = if (removed > 0) "${removed}টি মেয়াদোত্তীর্ণ বিজ্ঞপ্তি মুছে ফেলা হয়েছে।" else "কোনো পুরোনো বিজ্ঞপ্তি পাওয়া যায়নি।"
+            }.onFailure { err ->
+                _feedback.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
+    fun clearAllNotifications() {
+        viewModelScope.launch {
+            val res = orgRepo.deleteAllNotificationsAdmin()
+            res.onSuccess { removed ->
+                _feedback.value = if (removed > 0) "সকল (${removed}টি) বিজ্ঞপ্তি মুছে ফেলা হয়েছে।" else "কোনো বিজ্ঞপ্তি পাওয়া যায়নি।"
             }.onFailure { err ->
                 _feedback.value = err.toBengaliErrorMessage()
             }

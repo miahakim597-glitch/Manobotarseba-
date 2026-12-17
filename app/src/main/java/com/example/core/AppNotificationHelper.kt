@@ -137,4 +137,55 @@ object AppNotificationHelper {
         NotificationManagerCompat.from(context).notify(notificationId.hashCode(), builder.build())
         markDelivered(context, listOf(notificationId))
     }
+
+    fun syncDayAndClearTrayIfMidnightPassed(context: Context) {
+        val todayKey = NotificationRetention.currentDayKey()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastDay = prefs.getString("last_active_notif_day", "").orEmpty()
+        if (lastDay != todayKey) {
+            runCatching { NotificationManagerCompat.from(context).cancelAll() }
+            prefs.edit()
+                .putString("last_active_notif_day", todayKey)
+                .remove(KEY_DELIVERED_IDS)
+                .apply()
+        }
+    }
 }
+
+object NotificationRetention {
+    private const val ONE_DAY_MILLIS = 24L * 60L * 60L * 1000L
+
+    fun currentDayKey(nowMillis: Long = System.currentTimeMillis()): String {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+        return fmt.format(java.util.Date(nowMillis))
+    }
+
+    fun startOfTodayMidnightMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+        return java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun millisUntilNextMidnight(nowMillis: Long = System.currentTimeMillis()): Long {
+        val nextMidnight = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 1)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return (nextMidnight - nowMillis).coerceAtLeast(1000L)
+    }
+
+    fun isActiveToday(notif: com.example.data.model.AppNotification, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val createdMillis = notif.createdAt?.toDate()?.time ?: return true
+        val midnight = startOfTodayMidnightMillis(nowMillis)
+        return createdMillis >= midnight && (nowMillis - createdMillis) < ONE_DAY_MILLIS
+    }
+}
+

@@ -83,7 +83,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.email is string && data.email.size() <= 150 &&
              data.phone is string && data.phone.size() <= 30 &&
-             isOptionalString(data, 'photoURL', 1000) &&
+             isOptionalString(data, 'photoURL', 200000) &&
              isOrgMatch(data) &&
              data.role in ['member', 'admin', 'super_admin'] &&
              data.permissions is list && data.permissions.size() <= 20 &&
@@ -91,6 +91,7 @@ service cloud.firestore {
              data.status in ['active', 'inactive'] &&
              isOptionalString(data, 'position', 100) &&
              isOptionalString(data, 'bloodGroup', 10) &&
+             isOptionalString(data, 'dateOfBirth', 40) &&
              isOptionalString(data, 'address', 300) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -99,7 +100,7 @@ service cloud.firestore {
     function isValidDirectoryEntry(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             isOptionalString(data, 'photoURL', 1000) &&
+             isOptionalString(data, 'photoURL', 200000) &&
              isOptionalString(data, 'position', 100) &&
              data.role in ['member', 'admin', 'super_admin'] &&
              data.status in ['active', 'inactive'] &&
@@ -109,12 +110,13 @@ service cloud.firestore {
 
     function isValidOrgMember(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             isOptionalString(data, 'photoURL', 1000) &&
+             isOptionalString(data, 'photoURL', 200000) &&
              data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 30 &&
              isOptionalString(data, 'email', 150) &&
              data.bloodGroup is string && data.bloodGroup.size() <= 10 &&
              data.position is string && data.position.size() <= 100 &&
              isOptionalString(data, 'joiningDate', 40) &&
+             isOptionalString(data, 'dateOfBirth', 40) &&
              isOptionalString(data, 'address', 300) &&
              data.status in ['active', 'inactive'] &&
              isOptionalString(data, 'linkedUid', 128) &&
@@ -126,12 +128,13 @@ service cloud.firestore {
 
     function isValidVolunteer(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             isOptionalString(data, 'photoURL', 1000) &&
+             isOptionalString(data, 'photoURL', 200000) &&
              data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 30 &&
              data.skills is string && data.skills.size() <= 300 &&
              data.availability is string && data.availability.size() <= 100 &&
              data.bloodGroup is string && data.bloodGroup.size() <= 10 &&
              isOptionalString(data, 'joiningDate', 40) &&
+             isOptionalString(data, 'dateOfBirth', 40) &&
              isOptionalString(data, 'address', 300) &&
              data.status in ['active', 'inactive'] &&
              isOptionalString(data, 'linkedUid', 128) &&
@@ -173,7 +176,7 @@ service cloud.firestore {
 
     function isValidBloodDonor(data) {
       return data.donorName is string && data.donorName.size() >= 1 && data.donorName.size() <= 100 &&
-             isOptionalString(data, 'photoURL', 1000) &&
+             isOptionalString(data, 'photoURL', 200000) &&
              data.bloodGroup in ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] &&
              data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 30 &&
              data.donationCount is int && data.donationCount >= 0 && data.donationCount <= 500 &&
@@ -205,7 +208,7 @@ service cloud.firestore {
       return data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
              data.description is string && data.description.size() <= 2000 &&
              data.category is string && data.category.size() <= 100 &&
-             isOptionalString(data, 'imageUrl', 1000) &&
+             isOptionalString(data, 'imageUrl', 200000) &&
              isOptionalList(data, 'galleryUrls', 12) &&
              data.date is string && data.date.size() <= 40 &&
              data.location is string && data.location.size() <= 200 &&
@@ -264,7 +267,7 @@ service cloud.firestore {
              data.type in ['notice', 'announcement', 'meeting', 'event', 'activity_update'] &&
              isOptionalString(data, 'eventDate', 60) &&
              isOptionalString(data, 'location', 200) &&
-             isOptionalString(data, 'imageUrl', 1000) &&
+             isOptionalString(data, 'imageUrl', 200000) &&
              data.pinned is bool &&
              isOrgMatch(data) &&
              data.createdBy is string && data.createdBy.size() <= 128 &&
@@ -290,7 +293,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() <= 100 &&
              data.participantUids is list && data.participantUids.size() == 2 &&
              isOptionalString(data, 'text', 2000) &&
-             isOptionalString(data, 'imageUrl', 1000) &&
+             isOptionalString(data, 'imageUrl', 200000) &&
              data.seen is bool &&
              isValidTimestamp(data.createdAt);
     }
@@ -349,6 +352,7 @@ service cloud.firestore {
              data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 30 &&
              isOptionalString(data, 'email', 150) &&
              data.bloodGroup is string && data.bloodGroup.size() <= 10 &&
+             isOptionalString(data, 'dateOfBirth', 40) &&
              isOptionalString(data, 'address', 300) &&
              data.applyType in ['volunteer', 'member'] &&
              isOptionalString(data, 'skills', 300) &&
@@ -386,7 +390,7 @@ service cloud.firestore {
                        request.auth.uid == uid &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'name', 'email', 'phone', 'organizationId', 'role', 'permissions', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoURL', 'organizationId', 'role', 'permissions', 'status', 'position', 'bloodGroup', 'address', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoURL', 'organizationId', 'role', 'permissions', 'status', 'position', 'bloodGroup', 'dateOfBirth', 'address', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming()) &&
                        (
                          (uid == 'zxkmo64agrdJRBd7WIHF4ooa9P23' && incoming().role == 'super_admin' && incoming().status == 'active') ||
@@ -400,7 +404,7 @@ service cloud.firestore {
                          // Super Admin can manage admins, roles (never elevating someone else to super_admin), permissions, status, position
                          (isSuperAdmin() &&
                            (uid == 'zxkmo64agrdJRBd7WIHF4ooa9P23' || incoming().role in ['member', 'admin']) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'status', 'position', 'name', 'phone', 'photoURL', 'bloodGroup', 'address', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'status', 'position', 'name', 'phone', 'photoURL', 'bloodGroup', 'dateOfBirth', 'address', 'updatedAt'])) ||
                          // Admin with manage_members can update status/position of non-super-admin members without touching role/permissions
                          (hasPermission('manage_members') &&
                            uid != 'zxkmo64agrdJRBd7WIHF4ooa9P23' &&
@@ -412,7 +416,7 @@ service cloud.firestore {
                            incoming().role == existing().role &&
                            incoming().permissions == existing().permissions &&
                            incoming().status == existing().status &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'photoURL', 'bloodGroup', 'address', 'updatedAt']))
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'photoURL', 'bloodGroup', 'dateOfBirth', 'address', 'updatedAt']))
                        );
 
       allow delete: if false;
@@ -487,7 +491,7 @@ service cloud.firestore {
                        isValidServiceRequest(incoming()) &&
                        incoming().requesterUid == existing().requesterUid &&
                        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(requestId) && (isSuperAdmin() || hasPermission('manage_services'));
+      allow delete: if isSignedIn() && isValidId(requestId) && (existing().requesterUid == request.auth.uid || isSuperAdmin() || hasPermission('manage_services'));
     }
 
     match /blood_donors/{donorId} {
@@ -515,7 +519,7 @@ service cloud.firestore {
                        incoming().requesterUid == existing().requesterUid &&
                        incoming().createdAt == existing().createdAt &&
                        (isSuperAdmin() || hasPermission('manage_blood') || (existing().requesterUid == request.auth.uid && existing().status == 'open'));
-      allow delete: if isValidId(requestId) && (isSuperAdmin() || hasPermission('manage_blood'));
+      allow delete: if isSignedIn() && isValidId(requestId) && isOrgMatch(existing()) && (existing().requesterUid == request.auth.uid || isSuperAdmin() || hasPermission('manage_blood'));
     }
 
     match /activities/{activityId} {
@@ -635,8 +639,8 @@ service cloud.firestore {
                        isValidNotification(incoming()) &&
                        existing().targetUid == request.auth.uid &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-      allow delete: if isSignedIn() && isValidId(notificationId) &&
-                       (isSuperAdmin() || existing().targetUid == request.auth.uid);
+      allow delete: if isSignedIn() && isValidId(notificationId) && isOrgMatch(existing()) &&
+                       (isSuperAdmin() || isActiveAdmin() || existing().targetUid == request.auth.uid);
     }
 
     match /organizations/{orgId} {
@@ -685,7 +689,7 @@ service cloud.firestore {
                        isValidJoinApplication(incoming()) &&
                        incoming().applicantUid == existing().applicantUid &&
                        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(appId) && (isSuperAdmin() || hasPermission('manage_members'));
+      allow delete: if isSignedIn() && isValidId(appId) && ((existing().applicantUid == request.auth.uid && existing().status == 'pending') || isSuperAdmin() || hasPermission('manage_members'));
     }
 
     match /beneficiaries/{beneficiaryId} {

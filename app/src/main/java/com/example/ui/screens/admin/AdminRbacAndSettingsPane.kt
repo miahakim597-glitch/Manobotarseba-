@@ -15,12 +15,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -69,7 +69,7 @@ fun AdminRbacAndSettingsPane(
             }
             if (currentUser.hasPermission("manage_settings")) {
                 AnimatedOutlinedButton(
-                    text = "পদবী ও মিডিয়া সেটিংস",
+                    text = "সংগঠন ও পদবী সেটিংস",
                     onClick = { showSettings = true },
                     filledTint = showSettings,
                     accentColor = if (showSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -137,7 +137,7 @@ fun AdminRbacAndSettingsPane(
                 }
             }
         } else if (currentUser.hasPermission("manage_settings")) {
-            OrgAndMediaSettingsEditor(
+            OrganizationSettingsEditor(
                 orgConfig = orgConfig,
                 onSave = onSaveOrgConfig
             )
@@ -158,17 +158,20 @@ fun AdminRbacAndSettingsPane(
 }
 
 @Composable
-private fun OrgAndMediaSettingsEditor(
+private fun OrganizationSettingsEditor(
     orgConfig: OrganizationConfig,
     onSave: (OrganizationConfig) -> Unit
 ) {
+    var orgName by remember(orgConfig) {
+        mutableStateOf(orgConfig.name.ifBlank { AppConstants.ORGANIZATION_NAME })
+    }
+    var tagline by remember(orgConfig) {
+        mutableStateOf(orgConfig.tagline.ifBlank { AppConstants.TAGLINE })
+    }
     var positionsText by remember(orgConfig) {
         mutableStateOf(orgConfig.positions.ifEmpty { AppConstants.DEFAULT_POSITIONS }.joinToString("\n"))
     }
-    var uploadMode by remember(orgConfig) { mutableStateOf(orgConfig.imageUploadMode) }
-    var cloudName by remember(orgConfig) { mutableStateOf(orgConfig.cloudinaryCloudName) }
-    var uploadPreset by remember(orgConfig) { mutableStateOf(orgConfig.cloudinaryUploadPreset) }
-    var customUrl by remember(orgConfig) { mutableStateOf(orgConfig.customUploadUrl) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -179,31 +182,26 @@ private fun OrgAndMediaSettingsEditor(
     ) {
         EmbossedCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.Icon(Icons.Outlined.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Outlined.Business, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.padding(4.dp))
-                Text("এক্সটার্নাল ইমেজ হোস্টিং / CDN", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text("সংগঠনের সাধারণ তথ্য", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "নিরাপত্তার জন্য APK-তে কোনো গোপন API Key রাখা হয় না। Unsigned Cloudinary Preset অথবা আপনার নিজস্ব HTTPS Upload Server ব্যবহার করুন।",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = orgName,
+                onValueChange = { orgName = it; validationError = null },
+                label = { Text("সংগঠনের নাম *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = uploadMode == "none", onClick = { uploadMode = "none" }, label = { Text("লিংক মাত্র") })
-                FilterChip(selected = uploadMode == "cloudinary_unsigned", onClick = { uploadMode = "cloudinary_unsigned" }, label = { Text("Cloudinary") })
-                FilterChip(selected = uploadMode == "custom_webhook", onClick = { uploadMode = "custom_webhook" }, label = { Text("HTTPS সার্ভার") })
-            }
-            if (uploadMode == "cloudinary_unsigned") {
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = cloudName, onValueChange = { cloudName = it }, label = { Text("Cloudinary Cloud Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = uploadPreset, onValueChange = { uploadPreset = it }, label = { Text("Unsigned Upload Preset") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            } else if (uploadMode == "custom_webhook") {
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = customUrl, onValueChange = { customUrl = it }, label = { Text("HTTPS Upload Endpoint URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
+            OutlinedTextField(
+                value = tagline,
+                onValueChange = { tagline = it; validationError = null },
+                label = { Text("স্লোগান / পরিচিতি *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         EmbossedCard {
@@ -211,25 +209,37 @@ private fun OrgAndMediaSettingsEditor(
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = positionsText,
-                onValueChange = { positionsText = it },
+                onValueChange = { positionsText = it; validationError = null },
                 minLines = 6,
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (!validationError.isNullOrBlank()) {
+            Text(
+                text = validationError!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
             )
         }
 
         AnimatedOutlinedButton(
             text = "সেটিংস সংরক্ষণ করুন",
             onClick = {
-                val parsedPositions = positionsText.lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
-                onSave(
-                    orgConfig.copy(
-                        positions = parsedPositions.ifEmpty { AppConstants.DEFAULT_POSITIONS },
-                        imageUploadMode = uploadMode,
-                        cloudinaryCloudName = cloudName,
-                        cloudinaryUploadPreset = uploadPreset,
-                        customUploadUrl = customUrl
+                val cleanName = orgName.trim()
+                val cleanTagline = tagline.trim()
+                if (cleanName.isBlank() || cleanTagline.isBlank()) {
+                    validationError = "সংগঠনের নাম এবং পরিচিতি অবশ্যই লিখুন।"
+                } else {
+                    val parsedPositions = positionsText.lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                    onSave(
+                        orgConfig.copy(
+                            name = cleanName,
+                            tagline = cleanTagline,
+                            positions = parsedPositions.ifEmpty { AppConstants.DEFAULT_POSITIONS }
+                        )
                     )
-                )
+                }
             },
             icon = Icons.Outlined.Save,
             filledTint = true,

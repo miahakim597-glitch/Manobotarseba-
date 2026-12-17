@@ -164,16 +164,20 @@ class AdminAndFinanceRepository(
                     "updatedAt" to serverTs()
                 )
             ).await()
+            val userSnap = runCatching { db.document(path).get().await() }.getOrNull()
+            val userProfile = userSnap?.toObject(UserProfile::class.java)
+            val fullDirMap = filterNonNullMap(
+                "uid" to targetUid,
+                "name" to (userProfile?.name?.ifBlank { "সদস্য" } ?: "সদস্য"),
+                "photoURL" to userProfile?.photoURL?.trim()?.ifBlank { null },
+                "position" to position.trim().ifBlank { null },
+                "role" to safeRole,
+                "status" to status,
+                "organizationId" to (userProfile?.organizationId?.ifBlank { AppConstants.ORGANIZATION_ID } ?: AppConstants.ORGANIZATION_ID),
+                "updatedAt" to serverTs()
+            )
             db.collection("member_directory").document(targetUid)
-                .set(
-                    mapOf(
-                        "role" to safeRole,
-                        "status" to status,
-                        "position" to position.trim(),
-                        "updatedAt" to serverTs()
-                    ),
-                    SetOptions.merge()
-                ).await()
+                .set(fullDirMap, SetOptions.merge()).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -315,7 +319,17 @@ class AdminAndFinanceRepository(
                     "createdAt" to serverTs(),
                     "updatedAt" to serverTs()
                 )
-                ref.set(payload).await()
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                        val fb = payload.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        ref.set(fb).await()
+                    } else throw e
+                }
             } else {
                 val updates = filterNonNullMap(
                     "name" to name.trim(),
@@ -330,7 +344,17 @@ class AdminAndFinanceRepository(
                     "linkedUid" to linkedUid.trim().ifBlank { null },
                     "updatedAt" to serverTs()
                 )
-                ref.update(updates).await()
+                try {
+                    ref.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                        val fb = updates.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        ref.update(fb).await()
+                    } else throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -388,7 +412,17 @@ class AdminAndFinanceRepository(
                     "createdAt" to serverTs(),
                     "updatedAt" to serverTs()
                 )
-                ref.set(payload).await()
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                        val fb = payload.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        ref.set(fb).await()
+                    } else throw e
+                }
             } else {
                 val updates = filterNonNullMap(
                     "name" to name.trim(),
@@ -402,7 +436,17 @@ class AdminAndFinanceRepository(
                     "status" to status,
                     "updatedAt" to serverTs()
                 )
-                ref.update(updates).await()
+                try {
+                    ref.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                        val fb = updates.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        ref.update(fb).await()
+                    } else throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -467,7 +511,21 @@ class AdminAndFinanceRepository(
                     "createdAt" to serverTs(),
                     "updatedAt" to serverTs()
                 )
-                ref.set(payload).await()
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                        (imageUrl.trim().startsWith("data:image/") || cleanGallery.any { it.startsWith("data:image/") })
+                    ) {
+                        val shortCover = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(imageUrl)
+                        val shortGallery = cleanGallery.map { com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(it) }.filter { it.isNotBlank() }
+                        val fb = payload.toMutableMap().apply {
+                            if (shortCover.isNotBlank()) put("imageUrl", shortCover) else remove("imageUrl")
+                            put("galleryUrls", shortGallery)
+                        }
+                        ref.set(fb).await()
+                    } else throw e
+                }
                 orgRepo.createNotification(
                     targetUid = "all_members",
                     senderUid = uid,
@@ -491,7 +549,21 @@ class AdminAndFinanceRepository(
                     "status" to status,
                     "updatedAt" to serverTs()
                 )
-                ref.update(updates).await()
+                try {
+                    ref.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                        (imageUrl.trim().startsWith("data:image/") || cleanGallery.any { it.startsWith("data:image/") })
+                    ) {
+                        val shortCover = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(imageUrl)
+                        val shortGallery = cleanGallery.map { com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(it) }.filter { it.isNotBlank() }
+                        val fb = updates.toMutableMap().apply {
+                            put("imageUrl", shortCover)
+                            put("galleryUrls", shortGallery)
+                        }
+                        ref.update(fb).await()
+                    } else throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -702,7 +774,17 @@ class AdminAndFinanceRepository(
                     "createdAt" to serverTs(),
                     "updatedAt" to serverTs()
                 )
-                ref.set(payload).await()
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && imageUrl.trim().startsWith("data:image/")) {
+                        val shortImg = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(imageUrl)
+                        val fb = payload.toMutableMap().apply {
+                            if (shortImg.isNotBlank()) put("imageUrl", shortImg) else remove("imageUrl")
+                        }
+                        ref.set(fb).await()
+                    } else throw e
+                }
                 val notifType = when (type) {
                     "event", "meeting" -> "event"
                     "announcement" -> "announcement"
@@ -727,7 +809,17 @@ class AdminAndFinanceRepository(
                     "pinned" to pinned,
                     "updatedAt" to serverTs()
                 )
-                ref.update(updates).await()
+                try {
+                    ref.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && imageUrl.trim().startsWith("data:image/")) {
+                        val shortImg = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(imageUrl)
+                        val fb = updates.toMutableMap().apply {
+                            if (shortImg.isNotBlank()) put("imageUrl", shortImg) else remove("imageUrl")
+                        }
+                        ref.update(fb).await()
+                    } else throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -913,13 +1005,20 @@ class AdminAndFinanceRepository(
             ).await()
 
             if (approve) {
+                val applicantProfile = if (app.applicantUid.isNotBlank()) {
+                    runCatching {
+                        db.collection("users").document(app.applicantUid).get().await()
+                            .toObject(UserProfile::class.java)
+                    }.getOrNull()
+                } else null
+                val applicantPhoto = applicantProfile?.photoURL?.trim().orEmpty()
                 val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
                     .format(java.util.Date())
                 if (finalType == "member") {
-                    saveOrgMember(
+                    val memberRes = saveOrgMember(
                         memberId = null,
                         name = app.applicantName,
-                        photoURL = "",
+                        photoURL = applicantPhoto,
                         phone = app.phone,
                         email = app.email,
                         bloodGroup = app.bloodGroup.ifBlank { "O+" },
@@ -929,15 +1028,18 @@ class AdminAndFinanceRepository(
                         status = AppConstants.STATUS_ACTIVE,
                         linkedUid = app.applicantUid
                     )
+                    if (memberRes.isFailure) return memberRes
                 } else {
                     val ref = db.collection("volunteers").document()
                     val payload = filterNonNullMap(
                         "name" to app.applicantName.trim(),
+                        "photoURL" to applicantPhoto.ifBlank { null },
                         "phone" to app.phone.trim(),
                         "skills" to app.skills.ifBlank { "মানবিক সহায়তা" },
                         "availability" to app.availability.ifBlank { "প্রয়োজনে সর্বদা প্রস্তুত" },
                         "bloodGroup" to app.bloodGroup.ifBlank { "O+" },
                         "joiningDate" to today,
+                        "dateOfBirth" to app.dateOfBirth.ifBlank { applicantProfile?.dateOfBirth.orEmpty() }.ifBlank { null },
                         "address" to app.address.trim().ifBlank { null },
                         "status" to AppConstants.STATUS_ACTIVE,
                         "linkedUid" to app.applicantUid.ifBlank { null },
@@ -959,13 +1061,18 @@ class AdminAndFinanceRepository(
                                 "updatedAt" to serverTs()
                             )
                         ).await()
-                        db.collection("member_directory").document(app.applicantUid).set(
-                            mapOf(
-                                "position" to finalPosition,
-                                "updatedAt" to serverTs()
-                            ),
-                            SetOptions.merge()
-                        ).await()
+                        val fullDirMap = filterNonNullMap(
+                            "uid" to app.applicantUid,
+                            "name" to (applicantProfile?.name?.ifBlank { app.applicantName } ?: app.applicantName.trim()),
+                            "photoURL" to applicantPhoto.ifBlank { null },
+                            "position" to finalPosition,
+                            "role" to (applicantProfile?.role?.ifBlank { AppConstants.ROLE_MEMBER } ?: AppConstants.ROLE_MEMBER),
+                            "status" to AppConstants.STATUS_ACTIVE,
+                            "organizationId" to (applicantProfile?.organizationId?.ifBlank { AppConstants.ORGANIZATION_ID } ?: AppConstants.ORGANIZATION_ID),
+                            "updatedAt" to serverTs()
+                        )
+                        db.collection("member_directory").document(app.applicantUid)
+                            .set(fullDirMap, SetOptions.merge()).await()
                     }
                 }
             }

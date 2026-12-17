@@ -190,6 +190,15 @@ class OrganizationRepository(
             postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
         )
 
+    fun observeAllNotificationsForAdmin(): Flow<List<AppNotification>> =
+        observeOrgCollection<AppNotification>(
+            collection = "notifications",
+            queryBuilder = {
+                it.whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+            },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
     fun observeBroadcastReadIds(uid: String): Flow<Set<String>> = flow {
         require(uid.isNotBlank())
         val path = "users/$uid/read_notifications"
@@ -305,6 +314,20 @@ class OrganizationRepository(
         }
     }
 
+    suspend fun deleteServiceRequest(requestId: String): Result<Unit> {
+        val path = "service_requests/$requestId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveBloodDonor(
         donorId: String?,
         donorName: String,
@@ -334,7 +357,17 @@ class OrganizationRepository(
                     "createdAt" to serverTs(),
                     "updatedAt" to serverTs()
                 )
-                ref.set(payload).await()
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                        val fb = payload.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        ref.set(fb).await()
+                    } else throw e
+                }
             } else {
                 val updates = filterNonNullMap(
                     "donorName" to donorName.trim(),
@@ -346,7 +379,17 @@ class OrganizationRepository(
                     "availability" to availability,
                     "updatedAt" to serverTs()
                 )
-                ref.update(updates).await()
+                try {
+                    ref.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                        val fb = updates.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        ref.update(fb).await()
+                    } else throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -447,6 +490,20 @@ class OrganizationRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBloodRequest(requestId: String): Result<Unit> {
+        val path = "blood_requests/$requestId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -563,6 +620,145 @@ class OrganizationRepository(
         }
     }
 
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        val path = "notifications/$notificationId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun deleteDocRefsResilient(refs: List<com.google.firebase.firestore.DocumentReference>): Int {
+        var deleted = 0
+        refs.chunked(400).forEach { chunk ->
+            val batchOk = runCatching {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }.isSuccess
+            if (batchOk) {
+                deleted += chunk.size
+            } else {
+                chunk.forEach { ref ->
+                    val singleOk = runCatching { ref.delete().await() }.isSuccess
+                    if (singleOk) deleted += 1
+                }
+            }
+        }
+        return deleted
+    }
+
+    suspend fun sendBroadcastNotificationAdmin(
+        title: String,
+        body: String,
+        type: String,
+        targetUid: String = "all_members"
+    ): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            val cleanTitle = title.trim().take(150)
+            require(cleanTitle.isNotBlank()) { "বিজ্ঞপ্তির শিরোনাম লিখুন।" }
+            val cleanBody = body.trim().take(500)
+            val allowedTypes = setOf("message", "blood_request", "notice", "event", "service_update", "payment_update", "announcement")
+            val safeType = if (type in allowedTypes) type else "announcement"
+            val safeTarget = targetUid.trim().ifBlank { "all_members" }
+            val ref = db.collection("notifications").document()
+            val data = filterNonNullMap(
+                "targetUid" to safeTarget,
+                "senderUid" to uid,
+                "title" to cleanTitle,
+                "body" to cleanBody,
+                "type" to safeType,
+                "read" to false,
+                "organizationId" to AppConstants.ORGANIZATION_ID,
+                "createdAt" to serverTs()
+            )
+            ref.set(data).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "notifications")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAllNotificationsAdmin(): Result<Int> {
+        return try {
+            requireUid()
+            val snap = db.collection("notifications")
+                .whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+                .get()
+                .await()
+            val deleted = deleteDocRefsResilient(snap.documents.map { it.reference })
+            Result.success(deleted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "notifications")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredNotificationsBeforeMidnightAdmin(
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<Int> {
+        return try {
+            requireUid()
+            val cutoffMs = com.example.core.NotificationRetention.startOfTodayMidnightMillis(nowMillis)
+            val oneDayCutoffMs = nowMillis - 24L * 60L * 60L * 1000L
+            val snap = db.collection("notifications")
+                .whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+                .get()
+                .await()
+            val expiredRefs = snap.documents.filter { doc ->
+                val created = doc.getTimestamp("createdAt")?.toDate()?.time ?: return@filter false
+                created < cutoffMs || created < oneDayCutoffMs
+            }.map { it.reference }
+
+            val deleted = deleteDocRefsResilient(expiredRefs)
+            Result.success(deleted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "notifications")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredOwnNotifications(
+        uid: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<Int> {
+        return try {
+            requireUid()
+            val cutoffMs = com.example.core.NotificationRetention.startOfTodayMidnightMillis(nowMillis)
+            val oneDayCutoffMs = nowMillis - 24L * 60L * 60L * 1000L
+            val snap = db.collection("notifications")
+                .whereEqualTo("organizationId", AppConstants.ORGANIZATION_ID)
+                .whereEqualTo("targetUid", uid)
+                .get()
+                .await()
+            val expiredRefs = snap.documents.filter { doc ->
+                val created = doc.getTimestamp("createdAt")?.toDate()?.time ?: return@filter false
+                created < cutoffMs || created < oneDayCutoffMs
+            }.map { it.reference }
+            val deleted = deleteDocRefsResilient(expiredRefs)
+            Result.success(deleted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "notifications")
+            Result.failure(e)
+        }
+    }
+
     suspend fun submitJoinApplication(
         applicantName: String,
         phone: String,
@@ -610,6 +806,20 @@ class OrganizationRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "join_applications")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteJoinApplication(appId: String): Result<Unit> {
+        val path = "join_applications/$appId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

@@ -136,16 +136,67 @@ class MainUserViewModel(
 
     private val _guestReadIds = MutableStateFlow<Set<String>>(emptySet())
 
+    private val _midnightTick = MutableStateFlow(com.example.core.NotificationRetention.startOfTodayMidnightMillis())
+    private var lastAutoPurgeAtMs: Long = 0L
+
+    private fun triggerThrottledAutoPurge(force: Boolean = false) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastAutoPurgeAtMs < 60_000L) return
+        lastAutoPurgeAtMs = now
+        val isAdmin = (userProfile.value as? UiState.Success)?.data?.isAdminOrAbove == true
+        viewModelScope.launch {
+            if (isAdmin) {
+                orgRepo.purgeExpiredNotificationsBeforeMidnightAdmin(now)
+            } else {
+                orgRepo.purgeExpiredOwnNotifications(uid, now)
+            }
+        }
+    }
+
+    fun refreshTimeAndAutoCleanup() {
+        val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
+        val dayChanged = todayMidnight != _midnightTick.value
+        _midnightTick.value = todayMidnight
+        triggerThrottledAutoPurge(force = dayChanged)
+    }
+
+    init {
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
+                if (todayMidnight != _midnightTick.value) {
+                    _midnightTick.value = todayMidnight
+                    triggerThrottledAutoPurge(force = true)
+                }
+            }
+        }
+        if (currentUserId != null) {
+            viewModelScope.launch {
+                userProfile.collect { state ->
+                    val p = (state as? UiState.Success)?.data
+                    if (p != null) {
+                        triggerThrottledAutoPurge(force = true)
+                    }
+                }
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val notifications: StateFlow<List<AppNotification>> =
         if (currentUserId == null) {
             combine(
                 orgRepo.observePublicBroadcastNotifications(),
-                _guestReadIds
-            ) { list, readIds ->
-                list.map { notif ->
-                    if (readIds.contains(notif.id)) notif.copy(read = true) else notif
-                }
+                _guestReadIds,
+                _midnightTick
+            ) { list, readIds, _ ->
+                val now = System.currentTimeMillis()
+                list.filter { com.example.core.NotificationRetention.isActiveToday(it, now) }
+                    .map { notif ->
+                        if (readIds.contains(notif.id)) notif.copy(read = true) else notif
+                    }
             }
                 .catch { error ->
                     val fsError = generateSequence<Throwable>(error) { it.cause }
@@ -161,13 +212,19 @@ class MainUserViewModel(
                     if (active) {
                         combine(
                             orgRepo.observeNotifications(currentUserId),
-                            orgRepo.observeBroadcastReadIds(currentUserId)
-                        ) { list, readIds ->
-                            list.map { notif ->
-                                if (notif.targetUid == "all_members" && readIds.contains(notif.id)) {
-                                    notif.copy(read = true)
-                                } else notif
+                            orgRepo.observeBroadcastReadIds(currentUserId),
+                            _midnightTick
+                        ) { list, readIds, _ ->
+                            val now = System.currentTimeMillis()
+                            if (list.any { !com.example.core.NotificationRetention.isActiveToday(it, now) }) {
+                                triggerThrottledAutoPurge()
                             }
+                            list.filter { com.example.core.NotificationRetention.isActiveToday(it, now) }
+                                .map { notif ->
+                                    if (notif.targetUid == "all_members" && readIds.contains(notif.id)) {
+                                        notif.copy(read = true)
+                                    } else notif
+                                }
                         }
                     } else flowOf(emptyList())
                 }
@@ -344,6 +401,39 @@ class MainUserViewModel(
         }
     }
 
+    fun deleteMyServiceRequest(requestId: String) {
+        viewModelScope.launch {
+            val res = orgRepo.deleteServiceRequest(requestId)
+            res.onSuccess {
+                _actionStatus.value = "সেবার অনুরোধ মুছে ফেলা হয়েছে।"
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
+    fun deleteBloodRequest(requestId: String) {
+        viewModelScope.launch {
+            val res = orgRepo.deleteBloodRequest(requestId)
+            res.onSuccess {
+                _actionStatus.value = "রক্তের অনুরোধ মুছে ফেলা হয়েছে।"
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
+    fun deleteMyJoinApplication(appId: String) {
+        viewModelScope.launch {
+            val res = orgRepo.deleteJoinApplication(appId)
+            res.onSuccess {
+                _actionStatus.value = "আবেদনটি মুছে ফেলা হয়েছে।"
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
     fun sendTargetedBloodAlert(
         bloodGroup: String,
         patientName: String,
@@ -394,11 +484,15 @@ class MainUserViewModel(
         photoURL: String,
         bloodGroup: String,
         address: String,
+        dateOfBirth: String = "",
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
             val res = authRepo.updateOwnProfile(name, phone, photoURL, bloodGroup, address)
             res.onSuccess {
+                if (dateOfBirth.isNotBlank()) {
+                    authRepo.updateOptionalDateOfBirth(dateOfBirth)
+                }
                 _actionStatus.value = "প্রোফাইল সফলভাবে হালনাগাদ হয়েছে।"
                 onSuccess()
             }.onFailure {
@@ -414,6 +508,18 @@ class MainUserViewModel(
         }
         viewModelScope.launch {
             orgRepo.markNotificationRead(notification)
+        }
+    }
+
+    fun deleteNotification(notification: AppNotification) {
+        if (currentUserId == null) return
+        viewModelScope.launch {
+            val res = orgRepo.deleteNotification(notification.id)
+            res.onSuccess {
+                _actionStatus.value = "বিজ্ঞপ্তি মুছে ফেলা হয়েছে।"
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+            }
         }
     }
 

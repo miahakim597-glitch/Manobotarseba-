@@ -33,6 +33,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -120,6 +122,13 @@ fun AdminDashboardScreen(
     onDeleteExpense: (String) -> Unit,
     onSaveNotice: (String?, String, String, String, String, String, String, Boolean) -> Unit,
     onDeleteNotice: (String) -> Unit,
+    allNotifications: List<com.example.data.model.AppNotification> = emptyList(),
+    onDeleteNotification: (String) -> Unit = {},
+    onPurgeExpiredNotifications: () -> Unit = {},
+    onClearAllNotifications: () -> Unit = {},
+    onSendNotification: (String, String, String, String, () -> Unit) -> Unit = { _, _, _, _, done -> done() },
+    onAutoCheckExpiredNotifications: () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onUpdateUserRole: (String, String, List<String>, String, String) -> Unit,
     onSaveOrgConfig: (OrganizationConfig) -> Unit,
     onBack: () -> Unit
@@ -170,6 +179,9 @@ fun AdminDashboardScreen(
         if (currentUser.hasPermission("manage_activities") || currentUser.hasPermission("manage_notices")) {
             add("activities_notices" to tr("কার্যক্রম ও নোটিশ", "Activities & Notices"))
         }
+        if (currentUser.isAdminOrAbove) {
+            add("notifications" to tr("বিজ্ঞপ্তি (${allNotifications.size})", "Notifications (${allNotifications.size})"))
+        }
         if (currentUser.hasPermission("manage_finance")) add("finance" to tr("আর্থিক হিসাব", "Finance"))
         if (currentUser.isSuperAdmin || currentUser.hasPermission("manage_settings")) {
             add("rbac_settings" to tr("অ্যাডমিন ও সেটিংস", "Admin & Settings"))
@@ -178,6 +190,7 @@ fun AdminDashboardScreen(
 
     Scaffold(
         containerColor = bg,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -206,13 +219,15 @@ fun AdminDashboardScreen(
                 .background(bg)
                 .padding(padding)
         ) {
+            val validSection = if (sections.any { it.first == activeSection }) activeSection else "overview"
+
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(sections) { (key, label) ->
                     FilterChip(
-                        selected = activeSection == key,
+                        selected = validSection == key,
                         onClick = {
                             if (key != "people") requestedPeopleTab = 0
                             activeSection = key
@@ -222,7 +237,7 @@ fun AdminDashboardScreen(
                 }
             }
 
-            when (activeSection) {
+            when (validSection) {
                 "overview" -> LazyColumn(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -269,7 +284,7 @@ fun AdminDashboardScreen(
                         }
                     }
                     item {
-                        Text(tr("বাস্তব পরিসংখ্যান (Firestore)", "Live Stats (Firestore)"), style = MaterialTheme.typography.titleMedium, color = onSurface)
+                        Text(tr("সংগঠনের সারসংক্ষেপ", "Organization Overview"), style = MaterialTheme.typography.titleMedium, color = onSurface)
                     }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -337,6 +352,7 @@ fun AdminDashboardScreen(
 
                 "people" -> AdminPeoplePane(
                     initialSubTab = requestedPeopleTab,
+                    allUsers = allUsers,
                     members = members,
                     volunteers = volunteers,
                     volunteerLogs = volunteerLogs,
@@ -382,6 +398,16 @@ fun AdminDashboardScreen(
                     onDeleteActivity = onDeleteActivity,
                     onSaveNotice = onSaveNotice,
                     onDeleteNotice = onDeleteNotice
+                )
+
+                "notifications" -> AdminNotificationsPane(
+                    notifications = allNotifications,
+                    allUsers = allUsers,
+                    onDeleteNotification = onDeleteNotification,
+                    onPurgeExpiredNotifications = onPurgeExpiredNotifications,
+                    onClearAllNotifications = onClearAllNotifications,
+                    onSendNotification = onSendNotification,
+                    onAutoCheckExpired = onAutoCheckExpiredNotifications
                 )
 
                 "finance" -> AdminFinancePane(

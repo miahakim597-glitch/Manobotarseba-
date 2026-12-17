@@ -231,6 +231,8 @@ private fun MainAppShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasSystemPermission = AppNotificationHelper.hasSystemPermission(context)
+                AppNotificationHelper.syncDayAndClearTrayIfMidnightPassed(context)
+                userVm.refreshTimeAndAutoCleanup()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -239,6 +241,8 @@ private fun MainAppShell(
 
     LaunchedEffect(Unit) {
         AppNotificationHelper.ensureChannel(context)
+        AppNotificationHelper.syncDayAndClearTrayIfMidnightPassed(context)
+        userVm.refreshTimeAndAutoCleanup()
     }
 
     val notifications by userVm.notifications.collectAsStateWithLifecycle()
@@ -250,6 +254,7 @@ private fun MainAppShell(
         initialSyncDone = true
     }
     LaunchedEffect(notifications, notificationsEnabled, hasSystemPermission, initialSyncDone) {
+        AppNotificationHelper.syncDayAndClearTrayIfMidnightPassed(context)
         if (!initialSyncDone) {
             if (notifications.isNotEmpty()) {
                 AppNotificationHelper.markDelivered(context, notifications.map { it.id })
@@ -320,12 +325,6 @@ private fun MainAppShell(
 
     val isLoggedIn = currentUserId != null
     val profile = (userProfileState as? UiState.Success)?.data
-    if (isLoggedIn && userProfileState is UiState.Loading) {
-        Box(Modifier.fillMaxSize().background(bg), Alignment.Center) {
-            CircularProgressIndicator(color = primary)
-        }
-        return
-    }
 
     if (isLoggedIn && profile != null && profile.status == "inactive") {
         Column(
@@ -528,7 +527,8 @@ private fun MainAppShell(
                                             navController.navigate(AppRoutes.ROUTE_ADMIN)
                                         }
                                     },
-                                    myJoinApplications = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
+                                    myJoinApplications = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty(),
+                                    orgConfig = orgConfig
                                 )
                             }
 
@@ -545,11 +545,13 @@ private fun MainAppShell(
                                     onRequireAuth = { reg -> openAuth(reg) },
                                     onOpenHelplines = { navController.navigate(AppRoutes.ROUTE_HELPLINES) },
                                     onSubmitServiceRequest = userVm::submitServiceRequest,
+                                    onDeleteServiceRequest = userVm::deleteMyServiceRequest,
                                     onSaveBloodDonor = userVm::saveBloodDonor,
                                     onSaveBloodRequest = { id, pat, bg, hosp, loc, dt, un, cnt, urg, onSuccess ->
                                         userVm.saveBloodRequest(id, pat, bg, hosp, loc, dt, un, cnt, urg, onSuccess = onSuccess)
                                     },
                                     onUpdateBloodRequestStatus = userVm::updateBloodRequestStatus,
+                                    onDeleteBloodRequest = userVm::deleteBloodRequest,
                                     onSendTargetedBloodAlert = { bg, pat, hosp, loc, un, cnt, refId, onDone ->
                                         userVm.sendTargetedBloodAlert(bg, pat, hosp, loc, un, cnt, refId, onDone)
                                     }
@@ -592,11 +594,15 @@ private fun MainAppShell(
                                     onOpenRegister = { openAuth(true) },
                                     onUpdateProfile = userVm::updateOwnProfile,
                                     onSubmitJoinApplication = userVm::submitJoinApplication,
+                                    onDeleteJoinApplication = userVm::deleteMyJoinApplication,
                                     onOpenAdminPanel = {
                                         if (profile?.isAdminOrAbove == true) {
                                             navController.navigate(AppRoutes.ROUTE_ADMIN)
                                         }
                                     },
+                                    hasEmailPasswordProvider = authViewModel.hasEmailPasswordProvider(),
+                                    onChangePassword = authViewModel::changePassword,
+                                    onSendPasswordReset = authViewModel::sendPasswordReset,
                                     onRetryProfile = userVm::retryProfileSync,
                                     onSignOut = {
                                         onSignOut()
@@ -609,6 +615,7 @@ private fun MainAppShell(
                                 AuthScreen(
                                     uiState = authUiState,
                                     initialRegisterMode = false,
+                                    orgConfig = orgConfig,
                                     onSignIn = authViewModel::signIn,
                                     onRegister = authViewModel::register,
                                     onPasswordReset = authViewModel::sendPasswordReset,
@@ -621,6 +628,7 @@ private fun MainAppShell(
                                 AuthScreen(
                                     uiState = authUiState,
                                     initialRegisterMode = true,
+                                    orgConfig = orgConfig,
                                     onSignIn = authViewModel::signIn,
                                     onRegister = authViewModel::register,
                                     onPasswordReset = authViewModel::sendPasswordReset,
@@ -637,6 +645,8 @@ private fun MainAppShell(
                                     onToggleNotifications = ::toggleNotifications,
                                     onOpenSystemSettings = ::openSystemNotificationSettings,
                                     onMarkRead = userVm::markNotificationRead,
+                                    canDelete = { notif -> profile?.isAdminOrAbove == true || (currentUserId != null && notif.targetUid == currentUserId) },
+                                    onDeleteNotification = userVm::deleteNotification,
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -711,11 +721,23 @@ private fun AdminRouteHost(
         }
     )
 
+    val adminSnackbarHostState = remember { SnackbarHostState() }
     val feedback by adminVm.feedback.collectAsStateWithLifecycle()
     LaunchedEffect(feedback) {
         val msg = feedback ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        adminSnackbarHostState.showSnackbar(msg)
         adminVm.clearFeedback()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, adminVm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                adminVm.refreshNotificationsAutoPurge()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val orgConfig by userVm.orgConfig.collectAsStateWithLifecycle()
@@ -734,7 +756,12 @@ private fun AdminRouteHost(
     val contributions by adminVm.allContributions.collectAsStateWithLifecycle()
     val donations by adminVm.donations.collectAsStateWithLifecycle()
     val expenses by adminVm.expenses.collectAsStateWithLifecycle()
+    val allNotifications by adminVm.allNotifications.collectAsStateWithLifecycle()
     val financialSummary by adminVm.financialSummary.collectAsStateWithLifecycle()
+
+    LaunchedEffect(allNotifications) {
+        adminVm.autoPurgeIfExpired(allNotifications)
+    }
 
     AdminDashboardScreen(
         currentUser = currentUser,
@@ -808,6 +835,13 @@ private fun AdminRouteHost(
             adminVm.saveNotice(id, ti, bd, ty, ev, lc, im, pn, currentUser.name)
         },
         onDeleteNotice = adminVm::deleteNotice,
+        allNotifications = allNotifications,
+        onDeleteNotification = adminVm::deleteNotification,
+        onPurgeExpiredNotifications = adminVm::purgeExpiredNotifications,
+        onClearAllNotifications = adminVm::clearAllNotifications,
+        onSendNotification = adminVm::sendNotification,
+        onAutoCheckExpiredNotifications = { adminVm.autoPurgeIfExpired(allNotifications) },
+        snackbarHostState = adminSnackbarHostState,
         onUpdateUserRole = { uid, role, perms, st, pos ->
             adminVm.updateUserRoleAndPermissions(uid, role, perms, st, pos)
         },

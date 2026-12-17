@@ -71,9 +71,9 @@ fun AdminFinancePane(
     var showExpenseDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Real Financial Summary Card
+        // Financial Summary Card
         EmbossedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Text(tr("আর্থিক সারসংক্ষেপ (Firestore থেকে সরাসরি)", "Financial Summary (Live from Firestore)"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(tr("আর্থিক সারসংক্ষেপ", "Financial Summary"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(modifier = Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(tr("মোট সদস্য চাঁদা:", "Contributions:"), color = MaterialTheme.colorScheme.onSurfaceVariant)

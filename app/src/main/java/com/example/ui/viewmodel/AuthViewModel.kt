@@ -112,6 +112,43 @@ class AuthViewModel(
         }
     }
 
+    fun hasEmailPasswordProvider(): Boolean = authRepository.hasEmailPasswordProvider()
+
+    fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String,
+        onResult: (success: Boolean, message: String) -> Unit
+    ) {
+        if (currentPassword.isBlank()) {
+            onResult(false, "অনুগ্রহ করে বর্তমান পাসওয়ার্ড লিখুন।")
+            return
+        }
+        if (newPassword.length < 6) {
+            onResult(false, "নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।")
+            return
+        }
+        if (newPassword == currentPassword) {
+            onResult(false, "নতুন পাসওয়ার্ড বর্তমান পাসওয়ার্ডের থেকে আলাদা হতে হবে।")
+            return
+        }
+        if (newPassword != confirmPassword) {
+            onResult(false, "নতুন পাসওয়ার্ড ও নিশ্চিত পাসওয়ার্ড মিলছে না।")
+            return
+        }
+        viewModelScope.launch {
+            val res = authRepository.changePassword(currentPassword, newPassword)
+            res.fold(
+                onSuccess = {
+                    onResult(true, "আপনার পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।")
+                },
+                onFailure = { err ->
+                    onResult(false, mapAuthError(err))
+                }
+            )
+        }
+    }
+
     fun clearMessages() {
         _uiState.value = _uiState.value.copy(errorMessage = null, infoMessage = null)
     }
@@ -125,9 +162,17 @@ class AuthViewModel(
     private fun mapAuthError(err: Throwable): String {
         val msg = err.localizedMessage ?: return "লগইন বা নিবন্ধন ব্যর্থ হয়েছে।"
         return when {
-            msg.contains("password", ignoreCase = true) && msg.contains("invalid", ignoreCase = true) ->
-                "ইমেইল বা পাসওয়ার্ড সঠিক নয়।"
-            msg.contains("no user record", ignoreCase = true) || msg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ->
+            msg.contains("weak-password", ignoreCase = true) || msg.contains("weak password", ignoreCase = true) ->
+                "নতুন পাসওয়ার্ডটি দুর্বল। কমপক্ষে ৬ অক্ষরের শক্তিশালী পাসওয়ার্ড দিন।"
+            msg.contains("wrong-password", ignoreCase = true) ||
+                (msg.contains("password", ignoreCase = true) && msg.contains("invalid", ignoreCase = true)) ||
+                msg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ->
+                "বর্তমান পাসওয়ার্ড বা ইমেইল সঠিক নয়।"
+            msg.contains("requires-recent-login", ignoreCase = true) ->
+                "নিরাপত্তার জন্য অনুগ্রহ করে একবার লগআউট করে পুনরায় লগইন করুন।"
+            msg.contains("too-many-requests", ignoreCase = true) ->
+                "অতিরিক্ত চেষ্টা করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।"
+            msg.contains("no user record", ignoreCase = true) ->
                 "ইমেইল বা পাসওয়ার্ড সঠিক নয়।"
             msg.contains("email address is already in use", ignoreCase = true) ->
                 "এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা হয়েছে।"

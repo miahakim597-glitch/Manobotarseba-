@@ -1,22 +1,21 @@
 package com.example.core
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.text.Layout
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
@@ -37,6 +36,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+
+data class IdCardExportResult(
+    val savedToDownloads: Boolean,
+    val fileNames: List<String>
+)
 
 object QrAndPdfGenerator {
 
@@ -64,82 +68,219 @@ object QrAndPdfGenerator {
         }.getOrNull()
     }
 
-    private suspend fun loadRemotePhotoBitmap(photoUrl: String): Bitmap? = withContext(Dispatchers.IO) {
-        if (photoUrl.isBlank()) return@withContext null
+    private suspend fun loadRemotePhotoBitmap(context: Context, photoUrl: String): Bitmap? = withContext(Dispatchers.IO) {
+        val trimmed = photoUrl.trim()
+        if (trimmed.isBlank()) return@withContext null
         runCatching {
-            val conn = (URL(photoUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 6000
-                instanceFollowRedirects = true
-            }
-            conn.inputStream.use { input ->
-                val raw = BitmapFactory.decodeStream(input) ?: return@runCatching null
-                val maxDim = 512
-                if (raw.width > maxDim || raw.height > maxDim) {
-                    val scale = minOf(maxDim.toFloat() / raw.width, maxDim.toFloat() / raw.height)
-                    Bitmap.createScaledBitmap(
-                        raw,
-                        (raw.width * scale).toInt().coerceAtLeast(1),
-                        (raw.height * scale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                } else {
-                    raw
+            val raw: Bitmap? = when {
+                trimmed.startsWith("data:image/") -> {
+                    val bytes = com.example.data.media.ImageUploadService.decodeDataUriBytes(trimmed)
+                    bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 }
+                trimmed.startsWith("file://") -> {
+                    val path = android.net.Uri.parse(trimmed).path
+                    if (!path.isNullOrBlank()) BitmapFactory.decodeFile(path) else null
+                }
+                trimmed.startsWith("/") -> BitmapFactory.decodeFile(trimmed)
+                trimmed.startsWith("content://") -> {
+                    context.contentResolver.openInputStream(android.net.Uri.parse(trimmed))?.use { input ->
+                        BitmapFactory.decodeStream(input)
+                    }
+                }
+                else -> {
+                    val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                        instanceFollowRedirects = true
+                    }
+                    conn.inputStream.use { input -> BitmapFactory.decodeStream(input) }
+                }
+            }
+            val decoded = raw ?: return@runCatching null
+            val maxDim = 3072
+            if (decoded.width > maxDim || decoded.height > maxDim) {
+                val scale = minOf(maxDim.toFloat() / decoded.width, maxDim.toFloat() / decoded.height)
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
             }
         }.getOrNull()
     }
 
     private fun loadLogoBitmap(context: Context): Bitmap? = runCatching {
-        BitmapFactory.decodeResource(context.resources, R.drawable.org_logo)
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        BitmapFactory.decodeResource(context.resources, R.drawable.org_logo, opts)
     }.getOrNull()
+
+    private fun loadCenterWatermarkLogoBitmap(context: Context): Bitmap? = runCatching {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        BitmapFactory.decodeResource(context.resources, R.drawable.id_card_center_logo, opts)
+            ?: BitmapFactory.decodeResource(context.resources, R.drawable.org_logo, opts)
+    }.getOrNull()
+
+    suspend fun renderIdCardPairPreviewBitmaps(
+        context: Context,
+        data: DigitalIdCardData,
+        signatureBitmap: Bitmap?
+    ): Pair<Bitmap, Bitmap> = withContext(Dispatchers.IO) {
+        val photoBitmap = loadRemotePhotoBitmap(context, data.photoUrl)
+        val logoBitmap = loadLogoBitmap(context)
+        val watermarkBitmap = loadCenterWatermarkLogoBitmap(context)
+        val front = renderSingleIdCardBitmap(
+            isFront = true,
+            data = data,
+            logoBitmap = logoBitmap,
+            watermarkBitmap = watermarkBitmap,
+            photoBitmap = photoBitmap,
+            signatureBitmap = null,
+            outWidthPx = 2022
+        )
+        val back = renderSingleIdCardBitmap(
+            isFront = false,
+            data = data,
+            logoBitmap = logoBitmap,
+            watermarkBitmap = watermarkBitmap,
+            photoBitmap = null,
+            signatureBitmap = signatureBitmap,
+            outWidthPx = 2022
+        )
+        if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
+        front to back
+    }
 
     suspend fun renderIdCardSheetPreviewBitmap(
         context: Context,
         data: DigitalIdCardData,
         signatureBitmap: Bitmap?
     ): Bitmap = withContext(Dispatchers.IO) {
-        val photoBitmap = loadRemotePhotoBitmap(data.photoUrl)
+        val photoBitmap = loadRemotePhotoBitmap(context, data.photoUrl)
         val logoBitmap = loadLogoBitmap(context)
-        renderIdCardSheetBitmap(
+        val watermarkBitmap = loadCenterWatermarkLogoBitmap(context)
+        renderSingleIdCardBitmap(
+            isFront = true,
             data = data,
             logoBitmap = logoBitmap,
+            watermarkBitmap = watermarkBitmap,
             photoBitmap = photoBitmap,
-            signatureBitmap = signatureBitmap
-        )
+            signatureBitmap = null,
+            outWidthPx = 2022
+        ).also {
+            if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
+        }
     }
 
+    /**
+     * Exports separate Print-Ready True-4K (4096 x 2583 px, ~1215 DPI at exact CR80 85.60 x 53.98 mm
+     * physical metadata embedded in PNG pHYs chunk) Front and Back ID card PNGs to Downloads and opens share sheet.
+     */
     suspend fun shareIdCardHdPng(
         context: Context,
         data: DigitalIdCardData,
         signatureBitmap: Bitmap?
-    ) {
-        val file = withContext(Dispatchers.IO) {
-            val photoBitmap = loadRemotePhotoBitmap(data.photoUrl)
+    ): IdCardExportResult {
+        val (files, savedAll) = withContext(Dispatchers.IO) {
+            val photoBitmap = loadRemotePhotoBitmap(context, data.photoUrl)
             val logoBitmap = loadLogoBitmap(context)
-            val sheet = renderIdCardSheetBitmap(
+            val watermarkBitmap = loadCenterWatermarkLogoBitmap(context)
+            val targetW = 4096
+            val frontBmp = renderSingleIdCardBitmap(
+                isFront = true,
                 data = data,
                 logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
                 photoBitmap = photoBitmap,
-                signatureBitmap = signatureBitmap
+                signatureBitmap = null,
+                outWidthPx = targetW
             )
+            val backBmp = renderSingleIdCardBitmap(
+                isFront = false,
+                data = data,
+                logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
+                photoBitmap = null,
+                signatureBitmap = signatureBitmap,
+                outWidthPx = targetW
+            )
+            if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
             val dir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val outFile = File(dir, "id_card_hd_${data.displayIdCode}.png")
-            FileOutputStream(outFile).use { out ->
-                sheet.compress(Bitmap.CompressFormat.PNG, 100, out)
+            val frontFile = File(dir, "id_card_${data.displayIdCode}_front_4k_cr80.png")
+            val backFile = File(dir, "id_card_${data.displayIdCode}_back_4k_cr80.png")
+            val printDpi = Math.round(targetW / (85.60 / 25.4)).toInt()
+            saveBitmapAsPrintPngWithDpi(frontBmp, frontFile, dpi = printDpi)
+            saveBitmapAsPrintPngWithDpi(backBmp, backFile, dpi = printDpi)
+            frontBmp.recycle()
+            backBmp.recycle()
+            val savedFront = saveFileToDownloads(context, frontFile, "image/png")
+            val savedBack = saveFileToDownloads(context, backFile, "image/png")
+            listOf(frontFile, backFile) to (savedFront && savedBack)
+        }
+
+        val uris = ArrayList(files.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) })
+        val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/png"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — অফিশিয়াল আইডি কার্ড (4K CR80 Print)")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "সামনে ও পিছনের 4K প্রিন্ট PNG শেয়ার / সেভ করুন")
+        runCatching {
+            context.startActivity(chooser)
+        }.onFailure {
+            val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            sheet.recycle()
-            outFile
+            runCatching { context.startActivity(Intent.createChooser(fallbackIntent, "আইডি কার্ড PNG শেয়ার করুন")) }
+        }
+        return IdCardExportResult(savedToDownloads = savedAll, fileNames = files.map { it.name })
+    }
+
+    suspend fun shareSingleIdCardSidePng(
+        context: Context,
+        data: DigitalIdCardData,
+        signatureBitmap: Bitmap?,
+        isFront: Boolean
+    ): IdCardExportResult {
+        val (file, saved) = withContext(Dispatchers.IO) {
+            val photoBitmap = if (isFront) loadRemotePhotoBitmap(context, data.photoUrl) else null
+            val logoBitmap = loadLogoBitmap(context)
+            val watermarkBitmap = loadCenterWatermarkLogoBitmap(context)
+            val targetW = 4096
+            val cardBmp = renderSingleIdCardBitmap(
+                isFront = isFront,
+                data = data,
+                logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
+                photoBitmap = photoBitmap,
+                signatureBitmap = if (isFront) null else signatureBitmap,
+                outWidthPx = targetW
+            )
+            if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
+            val dir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
+            val sideTag = if (isFront) "front" else "back"
+            val outFile = File(dir, "id_card_${data.displayIdCode}_${sideTag}_4k_cr80.png")
+            val printDpi = Math.round(targetW / (85.60 / 25.4)).toInt()
+            saveBitmapAsPrintPngWithDpi(cardBmp, outFile, dpi = printDpi)
+            cardBmp.recycle()
+            val savedDownload = saveFileToDownloads(context, outFile, "image/png")
+            outFile to savedDownload
         }
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val sideTitle = if (isFront) "সামনের দিক (Front 4K CR80)" else "পিছনের দিক (Back 4K CR80)"
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — স্মার্ট আইডি কার্ড (HD)")
+            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — $sideTitle")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(shareIntent, "HD আইডি কার্ড শেয়ার / সেভ করুন")
+        val chooser = Intent.createChooser(shareIntent, "$sideTitle শেয়ার / সেভ করুন")
         runCatching {
             context.startActivity(chooser)
         }.onFailure {
@@ -147,38 +288,33 @@ object QrAndPdfGenerator {
                 setDataAndType(uri, "image/png")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(viewIntent)
+            runCatching { context.startActivity(viewIntent) }
         }
+        return IdCardExportResult(savedToDownloads = saved, fileNames = listOf(file.name))
     }
 
     private const val BD_NID_ASPECT_RATIO = 85.60f / 53.98f
 
+    /**
+     * Generates a single unified 1-page Print-Ready 4K Vector PDF containing BOTH Front Side (top)
+     * and Back Side (bottom) stacked cleanly vertically (exact CR80 85.60 x 53.98 mm ratio).
+     * Draws typography, borders, QR code, CODE_128 barcode, #2 Admin signature, and blue seal
+     * directly onto the PDF Canvas as infinite-resolution vector paths & text, and saves to Downloads.
+     */
     suspend fun generateIdCardPdf(
         context: Context,
         data: DigitalIdCardData,
         signatureBitmap: Bitmap?
-    ) {
-        val file = withContext(Dispatchers.IO) {
-            val photoBitmap = loadRemotePhotoBitmap(data.photoUrl)
+    ): IdCardExportResult {
+        val (file, saved) = withContext(Dispatchers.IO) {
+            val photoBitmap = loadRemotePhotoBitmap(context, data.photoUrl)
             val logoBitmap = loadLogoBitmap(context)
-            val frontBmp = renderSingleIdCardBitmap(
-                isFront = true,
-                data = data,
-                logoBitmap = logoBitmap,
-                photoBitmap = photoBitmap,
-                signatureBitmap = null
-            )
-            val backBmp = renderSingleIdCardBitmap(
-                isFront = false,
-                data = data,
-                logoBitmap = logoBitmap,
-                photoBitmap = null,
-                signatureBitmap = signatureBitmap
-            )
+            val watermarkBitmap = loadCenterWatermarkLogoBitmap(context)
             val dir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val outFile = File(dir, "id_card_${data.displayIdCode}.pdf")
+            val outFile = File(dir, "id_card_${data.displayIdCode}_both_sides_4k.pdf")
+
             val doc = PdfDocument()
-            // Standard ISO A4 in PostScript points (210mm x 297mm = 595 x 842 pt)
+            // Standard A4 portrait page (595 x 842 pt) holding Front (top) + Back (bottom) vertically
             val pageW = 595
             val pageH = 842
             val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, 1).create()
@@ -186,85 +322,83 @@ object QrAndPdfGenerator {
             val canvas = page.canvas
             canvas.drawColor(Color.WHITE)
 
-            // Header
-            canvas.drawText("${data.appTitle} — ${data.orgName}", 36f, 44f, titlePaint("#0A7D3B", 16f))
-            canvas.drawText(
-                "Bangladesh NID Print Size (85.60mm × 53.98mm • 1:1 Cut-Out) • ${data.displayIdCode}",
-                36f,
-                62f,
-                bodyPaint("#475569", 9.5f)
-            )
-            canvas.drawLine(36f, 72f, pageW - 36f, 72f, linePaint("#CBD5E1"))
+            val baseW = 1520f
+            val baseH = baseW / BD_NID_ASPECT_RATIO
+            val cardW = 508f
+            val cardH = cardW / BD_NID_ASPECT_RATIO // 320.32 pt
+            val cardLeft = (pageW - cardW) / 2f
+            val cardScale = cardW / baseW
+            val cardBounds = RectF(0f, 0f, baseW, baseH)
 
-            // Exact 1:1 Physical Bangladesh Smart NID Size (85.60mm x 53.98mm -> 242.65pt x 153.01pt)
-            val ptPerMm = 72f / 25.4f
-            val nidW = 85.60f * ptPerMm
-            val nidH = 53.98f * ptPerMm
-            val gap11 = 22f
-            val left11 = (pageW - (nidW * 2f + gap11)) / 2f
-            val top11 = 104f
-
-            val sectionLabelP = bodyPaint("#1241A8", 9f, bold = true)
-            canvas.drawText("1:1 প্রিন্ট ও কাটিং সাইজ (৮৫.৬০ × ৫৩.৯৮ মি.মি. — হুবহু বাংলাদেশ NID মাপ)", left11, top11 - 14f, sectionLabelP)
-
-            val sideLabelP = bodyPaint("#334155", 8.5f, bold = true)
-            canvas.drawText("সামনের দিক (FRONT)", left11, top11 - 3f, sideLabelP)
-            canvas.drawText("পিছনের দিক (BACK)", left11 + nidW + gap11, top11 - 3f, sideLabelP)
-
-            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val fRect11 = RectF(left11, top11, left11 + nidW, top11 + nidH)
-            val bRect11 = RectF(left11 + nidW + gap11, top11, left11 + nidW * 2f + gap11, top11 + nidH)
-            canvas.drawBitmap(frontBmp, null, fRect11, bmpPaint)
-            canvas.drawBitmap(backBmp, null, bRect11, bmpPaint)
-
-            // Dashed scissor crop guides around the 1:1 cards
-            val cropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#94A3B8")
-                style = Paint.Style.STROKE
-                strokeWidth = 0.8f
-                pathEffect = DashPathEffect(floatArrayOf(4f, 4f), 0f)
+            val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = Color.parseColor("#0F172A")
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
             }
-            canvas.drawRect(RectF(fRect11.left - 3f, fRect11.top - 3f, fRect11.right + 3f, fRect11.bottom + 3f), cropPaint)
-            canvas.drawRect(RectF(bRect11.left - 3f, bRect11.top - 3f, bRect11.right + 3f, bRect11.bottom + 3f), cropPaint)
+            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = Color.parseColor("#475569")
+                textSize = 9.5f
+                typeface = Typeface.DEFAULT
+                textAlign = Paint.Align.CENTER
+            }
 
-            // Divider before larger HD Screen Preview
-            val divY = top11 + nidH + 28f
-            canvas.drawLine(36f, divY, pageW - 36f, divY, cropPaint)
-            canvas.drawText("HD প্রিভিউ (অফিসিয়াল স্মার্ট আইডি কার্ড • ${data.name})", 36f, divY + 18f, sectionLabelP)
+            // Front Side (Top Half)
+            val frontTop = 52f
+            canvas.drawText("সামনের দিক • FRONT SIDE (85.60 × 53.98 mm)", pageW / 2f, 38f, sectionPaint)
+            canvas.save()
+            canvas.translate(cardLeft, frontTop)
+            canvas.scale(cardScale, cardScale)
+            drawFrontIdCard(
+                canvas = canvas,
+                bounds = cardBounds,
+                data = data,
+                logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
+                photoBitmap = photoBitmap
+            )
+            canvas.restore()
 
-            // Large HD Stacked Preview on bottom half of A4 page (keeps exact 85.60:53.98 aspect)
-            val previewW = 342f
-            val previewH = previewW / BD_NID_ASPECT_RATIO
-            val previewLeft = (pageW - previewW) / 2f
-            val previewTop1 = divY + 32f
-            val previewTop2 = previewTop1 + previewH + 18f
-
-            canvas.drawBitmap(frontBmp, null, RectF(previewLeft, previewTop1, previewLeft + previewW, previewTop1 + previewH), bmpPaint)
-            canvas.drawBitmap(backBmp, null, RectF(previewLeft, previewTop2, previewLeft + previewW, previewTop2 + previewH), bmpPaint)
+            // Back Side (Bottom Half — Stacked Vertically, Separate & Clear)
+            val backTop = 426f
+            canvas.drawText("পিছনের দিক • BACK SIDE (85.60 × 53.98 mm)", pageW / 2f, 412f, sectionPaint)
+            canvas.save()
+            canvas.translate(cardLeft, backTop)
+            canvas.scale(cardScale, cardScale)
+            drawBackIdCard(
+                canvas = canvas,
+                bounds = cardBounds,
+                data = data,
+                logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
+                signatureBitmap = signatureBitmap
+            )
+            canvas.restore()
 
             canvas.drawText(
-                "${data.orgName} • ${data.orgTagline} • Official Smart Identity Card",
+                "${data.appTitle} • ${data.orgName} • ID: ${data.displayIdCode} • 4K Vector Print PDF (CR80)",
                 pageW / 2f,
-                pageH - 22f,
-                bodyPaint("#64748B", 8.5f).apply { textAlign = Paint.Align.CENTER }
+                784f,
+                footerPaint
             )
 
             doc.finishPage(page)
             FileOutputStream(outFile).use { out -> doc.writeTo(out) }
             doc.close()
-            frontBmp.recycle()
-            backBmp.recycle()
-            outFile
+            if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
+
+            val savedDownload = saveFileToDownloads(context, outFile, "application/pdf")
+            outFile to savedDownload
         }
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — প্রিন্টেবল স্মার্ট আইডি কার্ড PDF")
+            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — ২ সাইড আইডি কার্ড 4K PDF")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(shareIntent, "স্মার্ট আইডি কার্ড PDF শেয়ার করুন")
+        val chooser = Intent.createChooser(shareIntent, "২ সাইডের 4K আইডি কার্ড PDF শেয়ার / সেভ করুন")
         runCatching {
             context.startActivity(chooser)
         }.onFailure {
@@ -272,7 +406,68 @@ object QrAndPdfGenerator {
                 setDataAndType(uri, "application/pdf")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(viewIntent)
+            runCatching { context.startActivity(viewIntent) }
+        }
+        return IdCardExportResult(savedToDownloads = saved, fileNames = listOf(file.name))
+    }
+
+    private fun saveFileToDownloads(context: Context, file: File, mimeType: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return runCatching {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/ManobotarSeba")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            } ?: return false
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Writes a PNG file with an embedded ISO `pHYs` chunk specifying exact pixels-per-meter
+     * for [dpi] (default 600 DPI -> exact 85.60 x 53.98 mm print dimensions for 2022 x 1275 px).
+     */
+    private fun saveBitmapAsPrintPngWithDpi(bitmap: Bitmap, outFile: File, dpi: Int) {
+        val rawStream = java.io.ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, rawStream)
+        val pngBytes = rawStream.toByteArray()
+        // PNG signature is 8 bytes, IHDR chunk is 4(len) + 4(type) + 13(data) + 4(crc) = 25 bytes -> insert at byte 33
+        if (pngBytes.size < 33) {
+            FileOutputStream(outFile).use { it.write(pngBytes) }
+            return
+        }
+        val ppm = Math.round(dpi / 0.0254).toInt() // 600 DPI -> 23622 px/m (300 DPI -> 11811 px/m)
+        val physData = java.nio.ByteBuffer.allocate(9).apply {
+            putInt(ppm)
+            putInt(ppm)
+            put(1.toByte()) // unit = meter
+        }.array()
+        val typeAndData = ByteArray(4 + physData.size)
+        typeAndData[0] = 'p'.code.toByte()
+        typeAndData[1] = 'H'.code.toByte()
+        typeAndData[2] = 'Y'.code.toByte()
+        typeAndData[3] = 's'.code.toByte()
+        System.arraycopy(physData, 0, typeAndData, 4, physData.size)
+        val crc = java.util.zip.CRC32().apply { update(typeAndData) }.value.toInt()
+        val physChunk = java.nio.ByteBuffer.allocate(4 + typeAndData.size + 4).apply {
+            putInt(physData.size)
+            put(typeAndData)
+            putInt(crc)
+        }.array()
+
+        FileOutputStream(outFile).use { out ->
+            out.write(pngBytes, 0, 33)
+            out.write(physChunk)
+            out.write(pngBytes, 33, pngBytes.size - 33)
         }
     }
 
@@ -280,14 +475,17 @@ object QrAndPdfGenerator {
         isFront: Boolean,
         data: DigitalIdCardData,
         logoBitmap: Bitmap?,
+        watermarkBitmap: Bitmap? = logoBitmap,
         photoBitmap: Bitmap?,
-        signatureBitmap: Bitmap?
+        signatureBitmap: Bitmap?,
+        outWidthPx: Int = 4096
     ): Bitmap {
-        // 508 DPI crisp print output at exact Bangladesh NID ratio (85.60mm x 53.98mm)
-        val outW = 1712
-        val outH = 1080
+        // True 4K DCI Print-Ready output (4096 x 2583 px, ~1215 DPI at CR80 85.60 x 53.98 mm)
+        val outW = outWidthPx
+        val outH = Math.round(outWidthPx / BD_NID_ASPECT_RATIO)
         val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        canvas.drawColor(Color.WHITE)
         val baseW = 1520f
         val baseH = baseW / BD_NID_ASPECT_RATIO
         val scale = outW / baseW
@@ -299,6 +497,7 @@ object QrAndPdfGenerator {
                 bounds = bounds,
                 data = data,
                 logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
                 photoBitmap = photoBitmap
             )
         } else {
@@ -307,66 +506,11 @@ object QrAndPdfGenerator {
                 bounds = bounds,
                 data = data,
                 logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap,
                 signatureBitmap = signatureBitmap
             )
         }
         return bmp
-    }
-
-    private fun renderIdCardSheetBitmap(
-        data: DigitalIdCardData,
-        logoBitmap: Bitmap?,
-        photoBitmap: Bitmap?,
-        signatureBitmap: Bitmap?
-    ): Bitmap {
-        val sheetW = 1660
-        val cardW = 1520f
-        val cardH = cardW / BD_NID_ASPECT_RATIO
-        val sheetH = (86f + cardH + 92f + cardH + 96f).toInt()
-        val sheet = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(sheet)
-
-        // Subtle cool-white presentation mat background
-        canvas.drawColor(Color.parseColor("#F1F5F9"))
-
-        val left = (sheetW - cardW) / 2f
-
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#334155")
-            textSize = 26f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        canvas.drawText("সামনের দিক • FRONT SIDE (85.60 × 53.98 mm)", left + 8f, 64f, labelPaint)
-        drawFrontIdCard(
-            canvas = canvas,
-            bounds = RectF(left, 86f, left + cardW, 86f + cardH),
-            data = data,
-            logoBitmap = logoBitmap,
-            photoBitmap = photoBitmap
-        )
-
-        val backTop = 86f + cardH + 92f
-        canvas.drawText("পিছনের দিক • BACK SIDE (85.60 × 53.98 mm)", left + 8f, backTop - 22f, labelPaint)
-        drawBackIdCard(
-            canvas = canvas,
-            bounds = RectF(left, backTop, left + cardW, backTop + cardH),
-            data = data,
-            logoBitmap = logoBitmap,
-            signatureBitmap = signatureBitmap
-        )
-
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#64748B")
-            textSize = 22f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText(
-            "${data.appTitle} • ${data.orgName} • Bangladesh Standard Smart NID Size",
-            sheetW / 2f,
-            backTop + cardH + 46f,
-            footerPaint
-        )
-        return sheet
     }
 
     private fun drawFrontIdCard(
@@ -374,68 +518,67 @@ object QrAndPdfGenerator {
         bounds: RectF,
         data: DigitalIdCardData,
         logoBitmap: Bitmap?,
+        watermarkBitmap: Bitmap? = logoBitmap,
         photoBitmap: Bitmap?
     ) {
-        val radius = 36f
-        val emerald = Color.parseColor("#0A7D3B")
-        val emeraldDark = Color.parseColor("#065A2A")
-        val crimson = Color.parseColor("#C62828")
-        val slateInk = Color.parseColor("#0F172A")
-        val slateMuted = Color.parseColor("#475569")
-        val frameDark = Color.parseColor("#334155")
+        val outerRadius = 38f
+        val innerRadius = 24f
+        val emerald = Color.parseColor("#0A6E35")
+        val emeraldDark = Color.parseColor("#0A6E35")
+        val statusGreen = Color.parseColor("#1F8A4C")
+        val crimson = Color.parseColor("#B91C1C")
+        val slateInk = Color.parseColor("#0B1320")
+        val slateMuted = Color.parseColor("#1E293B")
+        val navyTitle = Color.parseColor("#1D3E6E")
+        val frameNavy = Color.parseColor("#315377")
+        val outerBorderColor = Color.parseColor("#B5C4D4")
 
-        // Subtle Card Shadow & Laminated Off-White Paper Card
-        canvas.drawRoundRect(
-            RectF(bounds.left + 4f, bounds.top + 8f, bounds.right + 4f, bounds.bottom + 12f),
-            radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#180F172A") }
-        )
-        canvas.drawRoundRect(bounds, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FAFBF7") })
+        // Crisp laminated white CR80 card surface
+        canvas.drawRoundRect(bounds, outerRadius, outerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
-        // Classic Bangladesh NID Inset Hairline Frame
+        // Double rounded navy-slate inset frame matching reference card
         val inset = 24f
         val inner = RectF(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
-        canvas.drawRect(inner, Paint().apply { color = Color.parseColor("#FCFCFA") })
+        val innerPath = Path().apply { addRoundRect(inner, innerRadius, innerRadius, Path.Direction.CW) }
+        canvas.drawRoundRect(inner, innerRadius, innerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
         canvas.save()
-        canvas.clipRect(inner)
+        canvas.clipPath(innerPath)
 
-        // Pale Circular Emblem Watermark Behind Details (classic BD NID center seal watermark)
-        val wmCx = inner.left + inner.width() * 0.56f
-        val wmCy = inner.top + inner.height() * 0.62f
-        val wmR = minOf(inner.width(), inner.height()) * 0.30f
-        canvas.drawCircle(wmCx, wmCy, wmR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#16D97706")
-            style = Paint.Style.STROKE
-            strokeWidth = 28f
-        })
-        canvas.drawCircle(wmCx, wmCy, wmR * 0.68f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#110A7D3B")
-            style = Paint.Style.STROKE
-            strokeWidth = 10f
-        })
-        canvas.drawCircle(wmCx, wmCy, wmR * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0ED97706")
-        })
+        // Centered Circular Organization Watermark Behind Front Text Details
+        val headerBottom = inner.top + 194f
+        val textColLeft = inner.left + 32f + 266f + 32f
+        val wmCx = (textColLeft + inner.right - 26f) * 0.50f
+        val wmCy = headerBottom + (inner.bottom - headerBottom) * 0.50f
+        val wmR = minOf(inner.width(), inner.height()) * 0.295f
+        val wmSrc = watermarkBitmap ?: logoBitmap
+        if (wmSrc != null) {
+            val clearWm = IdCardArtworkRenderer.renderBlurredLogoWatermarkBitmap(wmSrc, 1280)
+            val wmDst = RectF(wmCx - wmR, wmCy - wmR, wmCx + wmR, wmCy + wmR)
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply { alpha = 64 }
+            canvas.drawBitmap(clearWm, null, wmDst, wmPaint)
+            clearWm.recycle()
+        }
 
-        // Top Classic 3-Line Bangladesh NID Header + Circular Seal Left
+        // Top Header: Circular Logo Left + 3 Centered Official Lines
         val headerH = 194f
-        val logoCx = inner.left + 96f
-        val logoCy = inner.top + 97f
-        val logoR = 56f
-        canvas.drawCircle(logoCx, logoCy, logoR + 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C8C62828") })
+        val logoCx = inner.left + 94f
+        val logoCy = inner.top + 96f
+        val logoR = 54f
+        canvas.drawCircle(logoCx, logoCy, logoR + 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = outerBorderColor })
         canvas.drawCircle(logoCx, logoCy, logoR + 1f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
         if (logoBitmap != null) {
             drawCircularBitmap(canvas, logoBitmap, logoCx, logoCy, logoR)
         }
 
-        val headerCenterX = inner.left + 176f + (inner.width() - 204f) / 2f
+        val headerCenterX = inner.left + 170f + (inner.width() - 196f) / 2f
         canvas.drawText(
             data.orgName,
             headerCenterX,
             inner.top + 66f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = slateInk
-                textSize = 48f
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = navyTitle
+                textSize = 55f
                 typeface = Typeface.DEFAULT_BOLD
                 textAlign = Paint.Align.CENTER
             }
@@ -443,34 +586,36 @@ object QrAndPdfGenerator {
         canvas.drawText(
             "${data.appTitle} • সেবামূলক ও স্বেচ্ছাসেবী সংস্থা",
             headerCenterX,
-            inner.top + 114f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            inner.top + 116f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 color = emerald
-                textSize = 31f
+                textSize = 34f
                 typeface = Typeface.DEFAULT_BOLD
                 textAlign = Paint.Align.CENTER
             }
         )
-        // Line 3: OFFICIAL ID CARD (Red) / Type (Black)
-        val redPart = "OFFICIAL ID CARD"
-        val blkPart = "  /  ${data.cardTypeLabel} পরিচয় পত্র"
-        val redP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = crimson; textSize = 33f; typeface = Typeface.DEFAULT_BOLD }
-        val blkP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 33f; typeface = Typeface.DEFAULT_BOLD }
-        val totalSubW = redP.measureText(redPart) + blkP.measureText(blkPart)
-        val subStartX = (headerCenterX - totalSubW / 2f).coerceAtLeast(inner.left + 174f)
-        canvas.drawText(redPart, subStartX, inner.top + 162f, redP)
-        canvas.drawText(blkPart, subStartX + redP.measureText(redPart), inner.top + 162f, blkP)
+        canvas.drawText(
+            "OFFICIAL ID CARD / ${data.cardTypeLabel} পরিচয় পত্র",
+            headerCenterX,
+            inner.top + 164f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = crimson
+                textSize = 33f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+        )
 
         // Full-Width Crisp Horizontal Rule Under Header
         val ruleY = inner.top + headerH
-        canvas.drawLine(inner.left, ruleY, inner.right, ruleY, Paint().apply { color = frameDark; strokeWidth = 3.5f })
+        canvas.drawLine(inner.left, ruleY, inner.right, ruleY, Paint().apply { color = frameNavy; strokeWidth = 4f })
 
-        // Left Column: Portrait Photo + Crisp HD QR Code directly below
-        val leftColX = inner.left + 38f
-        val photoRect = RectF(leftColX, ruleY + 26f, leftColX + 278f, ruleY + 368f)
-        canvas.drawRect(photoRect, Paint().apply { color = Color.WHITE })
+        // Left Column: Portrait Photo + Crisp QR Code directly below
+        val leftColX = inner.left + 32f
+        val photoRect = RectF(leftColX, ruleY + 22f, leftColX + 266f, ruleY + 354f)
+        canvas.drawRoundRect(photoRect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
         if (photoBitmap != null) {
-            drawRoundedRectBitmap(canvas, photoBitmap, RectF(photoRect.left + 5f, photoRect.top + 5f, photoRect.right - 5f, photoRect.bottom - 5f), 4f)
+            drawRoundedRectBitmap(canvas, photoBitmap, RectF(photoRect.left + 5f, photoRect.top + 5f, photoRect.right - 5f, photoRect.bottom - 5f), 8f)
         } else {
             val initial = data.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "স"
             canvas.drawText(
@@ -485,110 +630,124 @@ object QrAndPdfGenerator {
                 }
             )
         }
-        canvas.drawRect(photoRect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = slateMuted
+        canvas.drawRoundRect(photoRect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameNavy
+            alpha = 205
             style = Paint.Style.STROKE
-            strokeWidth = 3f
+            strokeWidth = 3.2f
         })
 
-        val qrSize = 244f
+        val qrSize = 252f
         val qrLeft = photoRect.centerX() - qrSize / 2f
-        val qrTop = photoRect.bottom + 24f
+        val qrTop = (inner.bottom - 24f - qrSize).coerceAtLeast(photoRect.bottom + 20f)
         val qrBox = RectF(qrLeft, qrTop, qrLeft + qrSize, qrTop + qrSize)
-        canvas.drawRect(qrBox, Paint().apply { color = Color.WHITE })
-        val qrBitmap = generateQrBitmap(data.qrPayload, 768)
-        if (qrBitmap != null) {
-            val qrPad = 9f
-            val qrDst = RectF(qrLeft + qrPad, qrTop + qrPad, qrLeft + qrSize - qrPad, qrTop + qrSize - qrPad)
-            canvas.drawBitmap(qrBitmap, null, qrDst, Paint().apply { isAntiAlias = false; isFilterBitmap = false })
-            qrBitmap.recycle()
-        }
-        canvas.drawRect(qrBox, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = frameDark
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-        })
+        drawVectorQrCode(canvas, data.qrPayload, qrBox)
 
-        // Right Column: Classic NID Label : Value Rows
-        val infoLeft = photoRect.right + 44f
-        val infoRight = inner.right - 34f
-        val labelColW = 242f
+        // Right Column: Enlarged 7 rows distributed evenly top-to-bottom so QR side space has zero blank void
+        val infoLeft = photoRect.right + 32f
+        val infoRight = inner.right - 26f
+        val labelColW = 274f
         val valLeft = infoLeft + labelColW
         val valMaxW = (infoRight - valLeft).toInt().coerceAtLeast(360)
 
-        var curY = ruleY + 54f
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slateMuted; textSize = 36f; typeface = Typeface.DEFAULT_BOLD }
+        var curY = ruleY + 22f
+        val stepY = 98f
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = slateMuted
+            textSize = 42f
+            typeface = Typeface.DEFAULT
+        }
 
         // Row 1: নাম (Name)
-        canvas.drawText("নাম:", infoLeft, curY + 40f, labelPaint)
-        val nameTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 48f; typeface = Typeface.DEFAULT_BOLD }
-        val nameLayout = StaticLayout.Builder.obtain(data.name, 0, data.name.length, nameTp, valMaxW).setMaxLines(2).build()
+        canvas.drawText("নাম:", infoLeft, curY + 42f, labelPaint)
+        val nameTp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { color = slateInk; textSize = 54f; typeface = Typeface.DEFAULT_BOLD }
+        val nameLayout = StaticLayout.Builder.obtain(data.name, 0, data.name.length, nameTp, valMaxW).setMaxLines(1).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
         canvas.save()
-        canvas.translate(valLeft, curY)
+        canvas.translate(valLeft, curY - 4f)
         nameLayout.draw(canvas)
         canvas.restore()
-        curY += nameLayout.height + 26f
+        curY += stepY
 
-        // Row 2: পদবি (Designation)
-        canvas.drawText("পদবি:", infoLeft, curY + 34f, labelPaint)
-        val roleTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = emeraldDark; textSize = 40f; typeface = Typeface.DEFAULT_BOLD }
-        val roleLayout = StaticLayout.Builder.obtain(data.roleOrPosition, 0, data.roleOrPosition.length, roleTp, valMaxW).setMaxLines(1).build()
+        // Row 2: পদবি (Role / Designation)
+        canvas.drawText("পদবি:", infoLeft, curY + 38f, labelPaint)
+        val roleTp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { color = emeraldDark; textSize = 46f; typeface = Typeface.DEFAULT_BOLD }
+        val roleLayout = StaticLayout.Builder.obtain(data.roleOrPosition, 0, data.roleOrPosition.length, roleTp, valMaxW).setMaxLines(1).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
         canvas.save()
-        canvas.translate(valLeft, curY)
+        canvas.translate(valLeft, curY - 2f)
         roleLayout.draw(canvas)
         canvas.restore()
-        curY += 74f
+        curY += stepY
 
-        // Row 3: অবস্থা / ধরন
+        // Row 3: অবস্থা (Status: Card Type • [সক্রিয়] green badge)
         val isActive = data.statusLabel.contains("সক্রিয়") || data.statusLabel.equals("Active", ignoreCase = true)
-        canvas.drawText("অবস্থা:", infoLeft, curY + 30f, labelPaint)
+        canvas.drawText("অবস্থা:", infoLeft, curY + 38f, labelPaint)
+        val typeText = "${data.cardTypeLabel} • "
+        val typeP = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { color = emeraldDark; textSize = 42f; typeface = Typeface.DEFAULT_BOLD }
+        canvas.drawText(typeText, valLeft, curY + 38f, typeP)
+        val pillX = valLeft + typeP.measureText(typeText) + 6f
+        val pillTxtP = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { color = Color.WHITE; textSize = 35f; typeface = Typeface.DEFAULT_BOLD }
+        val pillW = pillTxtP.measureText(data.statusLabel) + 34f
+        val pillRect = RectF(pillX, curY + 2f, pillX + pillW, curY + 50f)
+        canvas.drawRoundRect(pillRect, 11f, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (isActive) statusGreen else crimson })
+        canvas.drawText(data.statusLabel, pillX + 17f, curY + 38f, pillTxtP)
+        curY += stepY
+
+        // Row 4: মোবাইল (Mobile)
+        canvas.drawText("মোবাইল:", infoLeft, curY + 38f, labelPaint)
         canvas.drawText(
-            "${data.cardTypeLabel}  •  ● ${data.statusLabel}",
+            data.phone.ifBlank { "—" },
             valLeft,
-            curY + 30f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (isActive) emerald else crimson
-                textSize = 35f
+            curY + 38f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateInk
+                textSize = 44f
                 typeface = Typeface.DEFAULT_BOLD
             }
         )
-        curY += 68f
+        curY += stepY
 
-        // Row 4: মোবাইল
-        if (data.phone.isNotBlank()) {
-            canvas.drawText("মোবাইল:", infoLeft, curY + 30f, labelPaint)
-            canvas.drawText(
-                data.phone,
-                valLeft,
-                curY + 30f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 36f; typeface = Typeface.DEFAULT_BOLD }
-            )
-            curY += 68f
-        }
+        // Row 5: জন্ম তারিখ (Birth Date - Day, Month & Year)
+        val dobValue = data.formattedDateOfBirth.ifBlank { "—" }
+        canvas.drawText("জন্ম তারিখ:", infoLeft, curY + 38f, labelPaint)
+        canvas.drawText(
+            dobValue,
+            valLeft,
+            curY + 38f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateInk
+                textSize = 44f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+        )
+        curY += stepY
 
-        // Row 5: ইস্যু তারিখ (Red, matching Date of Birth in BD NID)
-        if (data.joiningDate.isNotBlank()) {
-            canvas.drawText("ইস্যু তারিখ:", infoLeft, curY + 30f, labelPaint)
-            canvas.drawText(
-                data.joiningDate,
-                valLeft,
-                curY + 30f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = crimson; textSize = 37f; typeface = Typeface.DEFAULT_BOLD }
-            )
-        }
+        // Row 6: ইস্যু তারিখ (Issue Date)
+        val issueValue = data.joiningDate.trim().ifBlank { "—" }
+        canvas.drawText("ইস্যু তারিখ:", infoLeft, curY + 38f, labelPaint)
+        canvas.drawText(
+            issueValue,
+            valLeft,
+            curY + 38f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateInk
+                textSize = 44f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+        )
+        curY += stepY
 
-        // Bottom Prominent Red ID NO Row
-        val idBaseY = inner.bottom - 44f
-        canvas.drawText("ID NO:", infoLeft, idBaseY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = slateInk; textSize = 46f; typeface = Typeface.DEFAULT_BOLD
+        // Row 7: Prominent Red ID NO Row aligned beside bottom of QR code
+        val idBaseY = (curY + 44f).coerceAtMost(inner.bottom - 26f)
+        canvas.drawText("ID NO:", infoLeft, idBaseY, Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = slateInk; textSize = 50f; typeface = Typeface.DEFAULT_BOLD
         })
         canvas.drawText(
             data.displayIdCode,
             valLeft,
             idBaseY,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 color = crimson
-                textSize = 50f
+                textSize = 54f
                 typeface = Typeface.DEFAULT_BOLD
                 letterSpacing = 0.05f
             }
@@ -596,16 +755,16 @@ object QrAndPdfGenerator {
 
         canvas.restore()
 
-        // Inner Hairline Frame Border + Outer Card Edge Border
-        canvas.drawRect(inner, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = frameDark
+        // Double Rounded Navy-Slate Inner Frame + Outer Card Edge Border
+        canvas.drawRoundRect(inner, innerRadius, innerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameNavy
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 3.8f
         })
-        canvas.drawRoundRect(bounds, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
+        canvas.drawRoundRect(bounds, outerRadius, outerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = outerBorderColor
             style = Paint.Style.STROKE
-            strokeWidth = 3f
+            strokeWidth = 3.0f
         })
     }
 
@@ -614,183 +773,291 @@ object QrAndPdfGenerator {
         bounds: RectF,
         data: DigitalIdCardData,
         logoBitmap: Bitmap?,
+        watermarkBitmap: Bitmap? = logoBitmap,
         signatureBitmap: Bitmap?
     ) {
-        val radius = 36f
-        val crimson = Color.parseColor("#C62828")
-        val slateInk = Color.parseColor("#0F172A")
-        val slateMuted = Color.parseColor("#475569")
-        val frameDark = Color.parseColor("#334155")
+        val outerRadius = 38f
+        val innerRadius = 24f
+        val crimson = Color.parseColor("#B91C1C")
+        val slateInk = Color.parseColor("#0B1320")
+        val slateMuted = Color.parseColor("#1E293B")
+        val frameNavy = Color.parseColor("#315377")
+        val outerBorderColor = Color.parseColor("#B5C4D4")
 
-        canvas.drawRoundRect(
-            RectF(bounds.left + 4f, bounds.top + 8f, bounds.right + 4f, bounds.bottom + 12f),
-            radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#180F172A") }
-        )
-        canvas.drawRoundRect(bounds, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FAFBF7") })
+        canvas.drawRoundRect(bounds, outerRadius, outerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
         val inset = 24f
         val inner = RectF(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
-        canvas.drawRect(inner, Paint().apply { color = Color.parseColor("#FCFCFA") })
+        val innerPath = Path().apply { addRoundRect(inner, innerRadius, innerRadius, Path.Direction.CW) }
+        canvas.drawRoundRect(inner, innerRadius, innerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
         canvas.save()
-        canvas.clipRect(inner)
+        canvas.clipPath(innerPath)
 
-        // Section 1: Notice + Address + Blood Group (matches classic BD NID back top block)
-        val padX = 32f
+        // Centered Circular Emblem Watermark Behind Back Center Authority Signature Area
+        val wmCx = inner.centerX()
+        val wmCy = inner.top + inner.height() * 0.51f
+        val wmR = minOf(inner.width(), inner.height()) * 0.285f
+        val wmSrc = watermarkBitmap ?: logoBitmap
+        if (wmSrc != null) {
+            val clearWm = IdCardArtworkRenderer.renderBlurredLogoWatermarkBitmap(wmSrc, 1280)
+            val wmDst = RectF(wmCx - wmR, wmCy - wmR, wmCx + wmR, wmCy + wmR)
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply { alpha = 64 }
+            canvas.drawBitmap(clearWm, null, wmDst, wmPaint)
+            clearWm.recycle()
+        }
+
+        // Section 1: Notice + Address (Left) + Email (Right) + Blood Group
+        val padX = 34f
         val textW = (inner.width() - padX * 2f).toInt().coerceAtLeast(600)
-        var curY = inner.top + 18f
+        var curY = inner.top + 24f
 
         val noticeText = "এই কার্ডটি ${data.orgName} (${data.appTitle})-এর সম্পত্তি। কার্ডটি ব্যবহারকারী ব্যতীত অন্য কোথাও পাওয়া গেলে নিকটস্থ অফিসে জমা দেয়ার জন্য অনুরোধ করা হলো।"
-        val noticeTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 29f }
+        val noticeTp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = slateInk
+            textSize = 31f
+            typeface = Typeface.DEFAULT_BOLD
+        }
         val noticeLayout = StaticLayout.Builder.obtain(noticeText, 0, noticeText.length, noticeTp, textW).setMaxLines(2).build()
         canvas.save()
         canvas.translate(inner.left + padX, curY)
         noticeLayout.draw(canvas)
         canvas.restore()
-        curY += noticeLayout.height + 16f
+        curY += noticeLayout.height + 28f
 
-        // Address
+        // Address (Left 62%) + Email (Right 38%)
+        val addrColW = (textW * 0.62f).toInt().coerceAtLeast(420)
         val addressFull = "ঠিকানা: ${data.address.ifBlank { "কুমিল্লা, বাংলাদেশ" }}"
-        val addrTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 33f; typeface = Typeface.DEFAULT_BOLD }
-        val addrLayout = StaticLayout.Builder.obtain(addressFull, 0, addressFull.length, addrTp, textW).setMaxLines(2).build()
+        val addrTp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = slateInk
+            textSize = 33f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val addrLayout = StaticLayout.Builder.obtain(addressFull, 0, addressFull.length, addrTp, addrColW).setMaxLines(2).build()
         canvas.save()
         canvas.translate(inner.left + padX, curY)
         addrLayout.draw(canvas)
         canvas.restore()
-        curY += addrLayout.height + 16f
 
-        // Blood Group + Email
-        canvas.drawText("রক্তের গ্রুপ:", inner.left + padX, curY + 32f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        if (data.email.isNotBlank()) {
+            canvas.drawText(
+                data.email,
+                inner.right - padX,
+                curY + 32f,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                    color = slateInk
+                    textSize = 30f
+                    typeface = Typeface.DEFAULT
+                    textAlign = Paint.Align.RIGHT
+                }
+            )
+        }
+        curY += addrLayout.height + 24f
+
+        // Blood Group
+        canvas.drawText("রক্তের গ্রুপ:", inner.left + padX, curY + 30f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = slateInk; textSize = 33f; typeface = Typeface.DEFAULT_BOLD
         })
-        canvas.drawText(data.bloodGroup.ifBlank { "N/A" }, inner.left + padX + 188f, curY + 32f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = crimson; textSize = 39f; typeface = Typeface.DEFAULT_BOLD
+        canvas.drawText(data.bloodGroup.ifBlank { "N/A" }, inner.left + padX + 188f, curY + 30f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = crimson; textSize = 38f; typeface = Typeface.DEFAULT_BOLD
         })
-        if (data.email.isNotBlank()) {
-            canvas.drawText(data.email, inner.right - padX, curY + 32f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = slateMuted; textSize = 28f; textAlign = Paint.Align.RIGHT
-            })
+
+        // Section 2: Clean 3-Column Holder Signature | Authority ADMIN Signature | Blue Org Seal + Issue Date Row
+        val barcodeTop = inner.bottom - 178f
+        val issueDateY = barcodeTop - 16f
+        val sigAreaTop = (curY + 52f).coerceAtLeast(inner.top + 286f)
+        val sigLineY = issueDateY - 82f
+
+        val colWidth = (inner.width() - padX * 2f) / 3f
+        val col1Cx = inner.left + padX + colWidth * 0.48f
+        val col2Cx = inner.left + padX + colWidth * 1.50f
+        val col3Right = inner.right - padX
+
+        // Col 1: Holder Name Signature (pure vector auto-signature or high-res hand-drawn signature) + Underline + Label
+        val sigBoxH = 104f
+        val holderRect = RectF(col1Cx - colWidth * 0.36f, sigLineY - 10f - sigBoxH, col1Cx + colWidth * 0.36f, sigLineY - 10f)
+        if (signatureBitmap != null) {
+            val sigScale = minOf(holderRect.width() / signatureBitmap.width, holderRect.height() / signatureBitmap.height)
+            val sw = signatureBitmap.width * sigScale
+            val sh = signatureBitmap.height * sigScale
+            canvas.drawBitmap(
+                signatureBitmap,
+                null,
+                RectF(holderRect.centerX() - sw / 2f, holderRect.bottom - sh, holderRect.centerX() + sw / 2f, holderRect.bottom),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            )
+        } else {
+            IdCardArtworkRenderer.drawAutoNameSignature(canvas, data.name, holderRect)
         }
 
-        // Full-Width Divider 1
-        val div1Y = (curY + 58f).coerceAtLeast(inner.top + 276f)
-        canvas.drawLine(inner.left, div1Y, inner.right, div1Y, Paint().apply { color = frameDark; strokeWidth = 3.2f })
-
-        // Section 2: Cardholder Auto Signature (Left) + Authority ADMIN Signature & Blue Org Seal (Right)
-        val div2Y = inner.bottom - 208f
-        val captionLineY = div2Y - 62f
-        val sigAreaTop = div1Y + 14f
-        val sigAreaBottom = captionLineY - 12f
-
-        // Left: Cardholder Signature
-        val holderRect = RectF(inner.left + 32f, sigAreaTop, inner.centerX() - 28f, sigAreaBottom - 36f)
-        val effectiveSigBmp = signatureBitmap ?: IdCardArtworkRenderer.renderAutoNameSignatureBitmap(data.name, 640, 220)
-        val sigScale = minOf(holderRect.width() / effectiveSigBmp.width, holderRect.height() / effectiveSigBmp.height)
-        val sw = effectiveSigBmp.width * sigScale
-        val sh = effectiveSigBmp.height * sigScale
-        canvas.drawBitmap(
-            effectiveSigBmp,
-            null,
-            RectF(holderRect.centerX() - sw / 2f, holderRect.centerY() - sh / 2f, holderRect.centerX() + sw / 2f, holderRect.centerY() + sh / 2f),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        )
-        if (signatureBitmap == null) effectiveSigBmp.recycle()
-
-        canvas.drawText(
-            "কার্ডধারীর স্বাক্ষর",
-            holderRect.centerX(),
-            sigAreaBottom - 4f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slateMuted; textSize = 27f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
-        )
-
-        // Right: ADMIN Calligraphic Signature + Blue Circular Organization Seal
-        val authLeft = inner.centerX() + 20f
-        val authRight = inner.right - 28f
-        val sealSize = 210f
-        val sealDst = RectF(authRight - sealSize, sigAreaTop + 10f, authRight, sigAreaTop + 10f + sealSize)
-
-        val adminSignBmp = IdCardArtworkRenderer.renderAuthorityAdminSignatureBitmap(640, 220)
-        val msArea = RectF(authLeft, sigAreaTop + 16f, authRight - sealSize + 18f, sigAreaBottom - 16f)
-        val msScale = minOf(msArea.width() / adminSignBmp.width, msArea.height() / adminSignBmp.height)
-        val msw = adminSignBmp.width * msScale
-        val msh = adminSignBmp.height * msScale
-        canvas.drawBitmap(
-            adminSignBmp,
-            null,
-            RectF(msArea.centerX() - msw / 2f, msArea.centerY() - msh / 2f, msArea.centerX() + msw / 2f, msArea.centerY() + msh / 2f),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        )
-        adminSignBmp.recycle()
-
-        val blueSealBmp = IdCardArtworkRenderer.renderBlueOrgSealBitmap(data.orgName, data.appTitle, 420)
-        canvas.drawBitmap(blueSealBmp, null, sealDst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        blueSealBmp.recycle()
-
-        // Thin divider above "প্রদানকারী কর্তৃপক্ষের স্বাক্ষর" & "প্রদানের তারিখ"
-        canvas.drawLine(inner.left + 20f, captionLineY, inner.right - 20f, captionLineY, Paint().apply {
-            color = slateMuted; strokeWidth = 2.2f
+        canvas.drawLine(col1Cx - colWidth * 0.36f, sigLineY, col1Cx + colWidth * 0.36f, sigLineY, Paint().apply {
+            color = slateMuted; strokeWidth = 2.5f
         })
         canvas.drawText(
-            "প্রদানকারী কর্তৃপক্ষের স্বাক্ষর (ADMIN)",
-            inner.left + padX,
-            div2Y - 18f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 31f; typeface = Typeface.DEFAULT_BOLD }
+            "কার্ডধারীর স্বাক্ষর",
+            col1Cx,
+            sigLineY + 32f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateInk; textSize = 28f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+            }
         )
+
+        // Col 2: Authority Handwritten Signature #2 ('Admin') drawn as pure vector strokes
+        val authRect = RectF(col2Cx - colWidth * 0.38f, sigLineY - 10f - sigBoxH, col2Cx + colWidth * 0.38f, sigLineY - 10f)
+        val sigAspect = 1600f / 520f
+        val authFitW = minOf(authRect.width(), authRect.height() * sigAspect)
+        val authFitH = authFitW / sigAspect
+        val authDrawRect = RectF(
+            authRect.centerX() - authFitW / 2f,
+            authRect.bottom - authFitH,
+            authRect.centerX() + authFitW / 2f,
+            authRect.bottom
+        )
+        IdCardArtworkRenderer.drawAuthorityAdminSignature(canvas, authDrawRect)
+
+        canvas.drawLine(col2Cx - colWidth * 0.40f, sigLineY, col2Cx + colWidth * 0.40f, sigLineY, Paint().apply {
+            color = slateMuted; strokeWidth = 2.5f
+        })
+        canvas.drawText(
+            "প্রদানকারী কর্তৃপক্ষের স্বাক্ষর",
+            col2Cx,
+            sigLineY + 30f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateInk; textSize = 27f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+            }
+        )
+        canvas.drawText(
+            "(ADMIN)",
+            col2Cx,
+            sigLineY + 60f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateInk; textSize = 27f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+            }
+        )
+
+        // Col 3: Upright Blue Circular Organization Seal drawn as pure vector rings & arcs
+        val sealSize = 236f
+        val sealCx = col3Right - sealSize * 0.56f
+        val sealTop = sigAreaTop - 8f
+        val sealDst = RectF(sealCx - sealSize / 2f, sealTop, sealCx + sealSize / 2f, sealTop + sealSize)
+        IdCardArtworkRenderer.drawBlueOrgSeal(canvas, data.orgName, data.appTitle, sealDst)
+
+        // Separate Right-Aligned Issue Date Row above Barcode
         if (data.joiningDate.isNotBlank()) {
             canvas.drawText(
                 "প্রদানের তারিখ: ${data.joiningDate}",
-                inner.right - padX,
-                div2Y - 18f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slateInk; textSize = 30f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.RIGHT }
+                col3Right,
+                issueDateY,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                    color = slateInk; textSize = 28f; typeface = Typeface.DEFAULT; textAlign = Paint.Align.RIGHT
+                }
             )
         }
 
-        // Full-Width Divider 2
-        canvas.drawLine(inner.left, div2Y, inner.right, div2Y, Paint().apply { color = frameDark; strokeWidth = 3.2f })
+        // Section 3: Full-Width Crisp 1D Vertical Barcode drawn as pure vector rectangles + Centered Micro Footer
+        val barcodeArea = RectF(inner.left + padX, barcodeTop, inner.right - padX, inner.bottom - 54f)
+        canvas.drawRect(barcodeArea, Paint().apply { color = Color.WHITE })
+        IdCardArtworkRenderer.drawLinearBarcode(canvas, data.qrPayload, barcodeArea)
 
-        // Section 3: Full-Width 2D PDF417 Barcode (Exact match to Bangladesh NID Back)
-        val barcodeArea = RectF(inner.left + 28f, div2Y + 18f, inner.right - 28f, inner.bottom - 18f)
-        canvas.drawRect(RectF(inner.left, div2Y + 2f, inner.right, inner.bottom), Paint().apply { color = Color.WHITE })
-        val pdf417Bmp = IdCardArtworkRenderer.renderPdf417BarcodeBitmap(data.qrPayload, 1380, 172)
-        canvas.drawBitmap(pdf417Bmp, null, barcodeArea, Paint().apply { isAntiAlias = false; isFilterBitmap = false })
-        pdf417Bmp.recycle()
+        canvas.drawText(
+            "${data.appTitle} • ${data.orgName} • মানবতার সেবায় নিয়োজিত • স্বেচ্ছাসেবী সংগঠন",
+            inner.centerX(),
+            inner.bottom - 18f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = slateMuted
+                textSize = 25f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+        )
 
         canvas.restore()
 
-        // Hairline Inner Frame + Outer Card Edge Border
-        canvas.drawRect(inner, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = frameDark
+        // Double Rounded Navy-Slate Inner Frame + Outer Card Edge Border
+        canvas.drawRoundRect(inner, innerRadius, innerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameNavy
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 3.8f
         })
-        canvas.drawRoundRect(bounds, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
+        canvas.drawRoundRect(bounds, outerRadius, outerRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = outerBorderColor
             style = Paint.Style.STROKE
-            strokeWidth = 3f
+            strokeWidth = 3.0f
         })
+    }
+
+    private fun drawVectorQrCode(canvas: Canvas, content: String, bounds: RectF) {
+        canvas.drawRect(bounds, Paint().apply { color = Color.WHITE; style = Paint.Style.FILL })
+        val matrix = runCatching {
+            val hints = mapOf(
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
+                EncodeHintType.MARGIN to 0
+            )
+            QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, hints)
+        }.getOrNull() ?: return
+        val w = matrix.width.coerceAtLeast(1)
+        val h = matrix.height.coerceAtLeast(1)
+        val pad = minOf(bounds.width(), bounds.height()) * 0.025f
+        val innerW = bounds.width() - pad * 2f
+        val innerH = bounds.height() - pad * 2f
+        val cellW = innerW / w
+        val cellH = innerH / h
+        val bleedY = cellH * 0.015f
+        val inkPaint = Paint().apply {
+            color = Color.parseColor("#0F172A")
+            style = Paint.Style.FILL
+            isAntiAlias = false
+        }
+        for (y in 0 until h) {
+            val top = bounds.top + pad + y * cellH
+            val bottom = bounds.top + pad + (y + 1) * cellH + if (y < h - 1) bleedY else 0f
+            var x = 0
+            while (x < w) {
+                if (matrix[x, y]) {
+                    val startX = x
+                    while (x < w && matrix[x, y]) x++
+                    val left = bounds.left + pad + startX * cellW
+                    val right = bounds.left + pad + x * cellW
+                    canvas.drawRect(left, top, right, bottom, inkPaint)
+                } else {
+                    x++
+                }
+            }
+        }
     }
 
     private fun drawRoundedRectBitmap(canvas: Canvas, bitmap: Bitmap, dst: RectF, cornerRadius: Float) {
-        val w = dst.width().toInt().coerceAtLeast(2)
-        val h = dst.height().toInt().coerceAtLeast(2)
-        val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true)
-        val shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        val matrix = android.graphics.Matrix().apply { setTranslate(dst.left, dst.top) }
-        shader.setLocalMatrix(matrix)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
-        canvas.drawRoundRect(dst, cornerRadius, cornerRadius, paint)
+        val srcW = bitmap.width.toFloat().coerceAtLeast(1f)
+        val srcH = bitmap.height.toFloat().coerceAtLeast(1f)
+        val scale = maxOf(dst.width() / srcW, dst.height() / srcH)
+        val drawW = srcW * scale
+        val drawH = srcH * scale
+        val dx = dst.centerX() - drawW / 2f
+        val dy = dst.centerY() - drawH / 2f
+        val drawRect = RectF(dx, dy, dx + drawW, dy + drawH)
+        val clipPath = Path().apply { addRoundRect(dst, cornerRadius, cornerRadius, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(bitmap, null, drawRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+        canvas.restore()
     }
 
     private fun drawCircularBitmap(canvas: Canvas, bitmap: Bitmap, cx: Float, cy: Float, radius: Float) {
-        val size = (radius * 2f).toInt().coerceAtLeast(2)
-        val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)
-        val shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        val matrix = android.graphics.Matrix().apply {
-            setTranslate(cx - radius, cy - radius)
-        }
-        shader.setLocalMatrix(matrix)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
-        canvas.drawCircle(cx, cy, radius, paint)
+        val srcW = bitmap.width.toFloat().coerceAtLeast(1f)
+        val srcH = bitmap.height.toFloat().coerceAtLeast(1f)
+        val targetSize = radius * 2f
+        val scale = maxOf(targetSize / srcW, targetSize / srcH)
+        val drawW = srcW * scale
+        val drawH = srcH * scale
+        val dx = cx - drawW / 2f
+        val dy = cy - drawH / 2f
+        val drawRect = RectF(dx, dy, dx + drawW, dy + drawH)
+        val clipPath = Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(bitmap, null, drawRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+        canvas.restore()
     }
 
     fun shareBloodRequestText(context: Context, req: BloodRequest) {

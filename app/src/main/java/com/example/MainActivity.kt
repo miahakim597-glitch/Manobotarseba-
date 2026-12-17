@@ -20,6 +20,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AppPreferences.init(applicationContext)
+        com.example.data.media.AppImageLoader.init(applicationContext)
+        com.example.data.media.AppMediaContextHolder.init(applicationContext)
         if (FirebaseApp.getApps(applicationContext).isEmpty()) {
             runCatching { FirebaseApp.initializeApp(applicationContext) }
         }

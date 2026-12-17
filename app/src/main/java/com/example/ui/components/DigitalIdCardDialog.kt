@@ -80,9 +80,10 @@ fun TwoSidedDigitalIdCardDialog(
     var isBackSide by remember { mutableStateOf(false) }
     var showSignaturePad by remember { mutableStateOf(false) }
     var showAddressEditor by remember { mutableStateOf(false) }
+    var showDobEditor by remember { mutableStateOf(false) }
     var showZoomQr by remember { mutableStateOf(false) }
     var showFullHdPreview by remember { mutableStateOf(false) }
-    var fullHdSheetBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var fullHdCardPair by remember { mutableStateOf<Pair<Bitmap, Bitmap>?>(null) }
     var exportingAction by remember { mutableStateOf<String?>(null) }
 
     var signatureBitmap by remember(cardData.memberCode) {
@@ -95,17 +96,23 @@ fun TwoSidedDigitalIdCardDialog(
             }
         )
     }
+    var dobOverride by remember(cardData.memberCode, cardData.dateOfBirth) {
+        mutableStateOf(
+            cardData.dateOfBirth.ifBlank {
+                IdCardSignatureStore.loadDateOfBirthOverride(context, cardData.memberCode)
+            }
+        )
+    }
 
-    val effectiveData = remember(cardData, addressOverride) {
-        if (addressOverride.isNotBlank() && addressOverride != cardData.address) {
-            cardData.copy(address = addressOverride)
-        } else {
-            cardData
-        }
+    val effectiveData = remember(cardData, addressOverride, dobOverride) {
+        cardData.copy(
+            address = addressOverride.ifBlank { cardData.address },
+            dateOfBirth = dobOverride.ifBlank { cardData.dateOfBirth }
+        )
     }
 
     val qrBitmap = remember(effectiveData.qrPayload) {
-        QrAndPdfGenerator.generateQrBitmap(effectiveData.qrPayload, 768)?.asImageBitmap()
+        QrAndPdfGenerator.generateQrBitmap(effectiveData.qrPayload, 1024)?.asImageBitmap()
     }
 
     val flipRotation by animateFloatAsState(
@@ -120,11 +127,11 @@ fun TwoSidedDigitalIdCardDialog(
 
     LaunchedEffect(showFullHdPreview, effectiveData, signatureBitmap) {
         if (showFullHdPreview) {
-            fullHdSheetBitmap = runCatching {
-                QrAndPdfGenerator.renderIdCardSheetPreviewBitmap(context, effectiveData, signatureBitmap)
+            fullHdCardPair = runCatching {
+                QrAndPdfGenerator.renderIdCardPairPreviewBitmaps(context, effectiveData, signatureBitmap)
             }.getOrNull()
         } else {
-            fullHdSheetBitmap = null
+            fullHdCardPair = null
         }
     }
 
@@ -213,7 +220,8 @@ fun TwoSidedDigitalIdCardDialog(
                             IdCardFrontView(
                                 data = effectiveData,
                                 qrImageBitmap = qrBitmap,
-                                onQrClick = { showZoomQr = true }
+                                onQrClick = { showZoomQr = true },
+                                onEditDateOfBirth = { showDobEditor = true }
                             )
                         } else {
                             Box(
@@ -248,7 +256,8 @@ fun TwoSidedDigitalIdCardDialog(
                     IdCardFrontView(
                         data = effectiveData,
                         qrImageBitmap = qrBitmap,
-                        onQrClick = { showZoomQr = true }
+                        onQrClick = { showZoomQr = true },
+                        onEditDateOfBirth = { showDobEditor = true }
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -264,9 +273,9 @@ fun TwoSidedDigitalIdCardDialog(
                     )
                 }
 
-                // Actions: Full HD In-App Preview + Signature + HD PNG + PDF
+                // Actions: Print Preview + Signature + Separate Front/Back 4K PNGs + 2-Page CR80 PDF
                 AnimatedOutlinedButton(
-                    text = tr("পূর্ণ HD প্রিন্ট প্রিভিউ (অ্যাপেই দেখুন)", "Full HD Sheet Preview (In-App)"),
+                    text = tr("4K প্রিন্ট প্রিভিউ (আলাদা ফ্রন্ট ও ব্যাক)", "4K Print Preview (Separate Front & Back)"),
                     onClick = { showFullHdPreview = true },
                     icon = Icons.Outlined.Fullscreen,
                     filledTint = true,
@@ -289,14 +298,26 @@ fun TwoSidedDigitalIdCardDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val pngSavedMsg = tr(
+                        "Downloads ফোল্ডারে 4K PNG সেভ হয়েছে!",
+                        "4K PNG saved to Downloads!"
+                    )
+                    val pdfSavedMsg = tr(
+                        "২ সাইডের 4K PDF Downloads ফোল্ডারে সেভ হয়েছে!",
+                        "2-Side 4K PDF saved to Downloads!"
+                    )
                     AnimatedOutlinedButton(
-                        text = if (exportingAction == "png") tr("তৈরি হচ্ছে...", "Exporting...") else tr("HD ছবি (PNG)", "HD Image (PNG)"),
+                        text = if (exportingAction == "png") tr("তৈরি হচ্ছে...", "Exporting...") else tr("4K PNG (২টি)", "4K PNGs (2)"),
                         onClick = {
                             if (exportingAction == null) {
                                 exportingAction = "png"
                                 scope.launch {
                                     runCatching {
                                         QrAndPdfGenerator.shareIdCardHdPng(context, effectiveData, signatureBitmap)
+                                    }.onSuccess { res ->
+                                        if (res.savedToDownloads) {
+                                            Toast.makeText(context, pngSavedMsg, Toast.LENGTH_LONG).show()
+                                        }
                                     }.onFailure {
                                         Toast.makeText(context, exportFailedMsg, Toast.LENGTH_SHORT).show()
                                     }
@@ -311,13 +332,17 @@ fun TwoSidedDigitalIdCardDialog(
                         testTag = "export_id_png_btn"
                     )
                     AnimatedOutlinedButton(
-                        text = if (exportingAction == "pdf") tr("তৈরি হচ্ছে...", "Exporting...") else tr("PDF কার্ড", "PDF Card"),
+                        text = if (exportingAction == "pdf") tr("তৈরি হচ্ছে...", "Exporting...") else tr("১ PDF (২ সাইড 4K)", "1 PDF (2 Sides 4K)"),
                         onClick = {
                             if (exportingAction == null) {
                                 exportingAction = "pdf"
                                 scope.launch {
                                     runCatching {
                                         QrAndPdfGenerator.generateIdCardPdf(context, effectiveData, signatureBitmap)
+                                    }.onSuccess { res ->
+                                        if (res.savedToDownloads) {
+                                            Toast.makeText(context, pdfSavedMsg, Toast.LENGTH_LONG).show()
+                                        }
                                     }.onFailure {
                                         Toast.makeText(context, exportFailedMsg, Toast.LENGTH_SHORT).show()
                                     }
@@ -342,7 +367,7 @@ fun TwoSidedDigitalIdCardDialog(
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = primary)
                         Spacer(modifier = Modifier.size(8.dp))
                         Text(
-                            tr("HD দুই-পাশের আইডি কার্ড প্রস্তুত হচ্ছে...", "Rendering HD two-sided ID card..."),
+                            tr("4K প্রিন্ট-রেডি CR80 আইডি কার্ড প্রস্তুত হচ্ছে...", "Rendering 4K print-ready CR80 ID card..."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -370,7 +395,7 @@ fun TwoSidedDigitalIdCardDialog(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -379,11 +404,11 @@ fun TwoSidedDigitalIdCardDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = tr("HD প্রিন্ট ও প্রিভিউ শিট (NID সাইজ)", "HD Print & Preview Sheet (NID Size)"),
+                                text = tr("প্রিন্ট-রেডি আলাদা ফ্রন্ট ও ব্যাক কার্ড", "Print-Ready Separate Front & Back Cards"),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = tr("সামনে + পিছনে (৮৫.৬০ × ৫৩.৯৮ মি.মি.)", "Front + Back (85.60 × 53.98 mm)"),
+                                text = tr("মাপ: 85.60 × 53.98 mm (4K CR80 Print Ready)", "Size: 85.60 × 53.98 mm (4K CR80 Print Ready)"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = primary
                             )
@@ -393,8 +418,18 @@ fun TwoSidedDigitalIdCardDialog(
                         }
                     }
 
-                    val bmp = fullHdSheetBitmap
-                    if (bmp == null) {
+                    val pair = fullHdCardPair
+                    if (pair == null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(280.dp)
+                                .background(Color(0xFFF1F5F9), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = primary)
+                        }
+                    } else if (pair.first.isRecycled || pair.second.isRecycled) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -405,14 +440,87 @@ fun TwoSidedDigitalIdCardDialog(
                             CircularProgressIndicator(color = primary)
                         }
                     } else {
+                        val (frontBmp, backBmp) = pair
+                        Text(
+                            text = tr("সামনের দিক • Front Side (85.60 × 53.98 mm)", "Front Side (85.60 × 53.98 mm)"),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = primary
+                        )
                         Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = tr("HD স্মার্ট আইডি কার্ড প্রিভিউ", "HD Smart ID Card Preview"),
+                            bitmap = frontBmp.asImageBitmap(),
+                            contentDescription = tr("সামনের দিকের আইডি কার্ড", "Front Side ID Card"),
                             contentScale = ContentScale.FillWidth,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
-                                .clip(RoundedCornerShape(12.dp))
+                                .aspectRatio(frontBmp.width.toFloat() / frontBmp.height.coerceAtLeast(1).toFloat())
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        val singlePngSavedMsg = tr(
+                            "Downloads ফোল্ডারে 4K PNG সেভ হয়েছে!",
+                            "4K PNG saved to Downloads!"
+                        )
+                        AnimatedOutlinedButton(
+                            text = tr("শুধু সামনের দিক (4K PNG) ডাউনলোড", "Download Front 4K PNG"),
+                            onClick = {
+                                if (exportingAction == null) {
+                                    exportingAction = "front_png"
+                                    scope.launch {
+                                        runCatching {
+                                            QrAndPdfGenerator.shareSingleIdCardSidePng(context, effectiveData, signatureBitmap, isFront = true)
+                                        }.onSuccess { res ->
+                                            if (res.savedToDownloads) {
+                                                Toast.makeText(context, singlePngSavedMsg, Toast.LENGTH_LONG).show()
+                                            }
+                                        }.onFailure {
+                                            Toast.makeText(context, exportFailedMsg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        exportingAction = null
+                                    }
+                                }
+                            },
+                            icon = Icons.Outlined.Image,
+                            accentColor = primary,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Text(
+                            text = tr("পেছনের দিক • Back Side (85.60 × 53.98 mm)", "Back Side (85.60 × 53.98 mm)"),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = secondary
+                        )
+                        Image(
+                            bitmap = backBmp.asImageBitmap(),
+                            contentDescription = tr("পেছনের দিকের আইডি কার্ড", "Back Side ID Card"),
+                            contentScale = ContentScale.FillWidth,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(backBmp.width.toFloat() / backBmp.height.coerceAtLeast(1).toFloat())
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        AnimatedOutlinedButton(
+                            text = tr("শুধু পেছনের দিক (4K PNG) ডাউনলোড", "Download Back 4K PNG"),
+                            onClick = {
+                                if (exportingAction == null) {
+                                    exportingAction = "back_png"
+                                    scope.launch {
+                                        runCatching {
+                                            QrAndPdfGenerator.shareSingleIdCardSidePng(context, effectiveData, signatureBitmap, isFront = false)
+                                        }.onSuccess { res ->
+                                            if (res.savedToDownloads) {
+                                                Toast.makeText(context, singlePngSavedMsg, Toast.LENGTH_LONG).show()
+                                            }
+                                        }.onFailure {
+                                            Toast.makeText(context, exportFailedMsg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        exportingAction = null
+                                    }
+                                }
+                            },
+                            icon = Icons.Outlined.Image,
+                            accentColor = secondary,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -442,6 +550,17 @@ fun TwoSidedDigitalIdCardDialog(
             onSave = { newAddr ->
                 IdCardSignatureStore.saveAddressOverride(context, effectiveData.memberCode, newAddr)
                 addressOverride = newAddr
+            }
+        )
+    }
+
+    if (showDobEditor) {
+        DateOfBirthOverrideDialog(
+            currentDateOfBirth = effectiveData.dateOfBirth,
+            onDismiss = { showDobEditor = false },
+            onSave = { newDob ->
+                IdCardSignatureStore.saveDateOfBirthOverride(context, effectiveData.memberCode, newDob)
+                dobOverride = newDob
             }
         )
     }

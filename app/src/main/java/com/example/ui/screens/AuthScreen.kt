@@ -56,12 +56,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -75,15 +77,19 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AppConstants
 import com.example.core.tr
+import com.example.data.media.ImageUploadService
+import com.example.data.model.OrganizationConfig
 import com.example.ui.components.AnimatedOutlinedButton
 import com.example.ui.components.EmbossedCard
 import com.example.ui.viewmodel.AuthUiState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuthScreen(
     uiState: AuthUiState,
     initialRegisterMode: Boolean = false,
+    orgConfig: OrganizationConfig = OrganizationConfig(),
     onSignIn: (email: String, password: String) -> Unit,
     onRegister: (name: String, email: String, password: String, phone: String, photoUrl: String, bloodGroup: String, address: String) -> Unit,
     onPasswordReset: (email: String) -> Unit,
@@ -93,6 +99,9 @@ fun AuthScreen(
     if (onBackToHome != null) {
         BackHandler { onBackToHome() }
     }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val uploader = remember { ImageUploadService() }
     var isRegisterMode by remember(initialRegisterMode) { mutableStateOf(initialRegisterMode) }
 
     var email by remember { mutableStateOf("") }
@@ -103,15 +112,46 @@ fun AuthScreen(
     var phone by remember { mutableStateOf("") }
     var photoUrl by remember { mutableStateOf("") }
     var selectedPhotoPreview by remember { mutableStateOf<Uri?>(null) }
+    var isUploadingPhoto by remember { mutableStateOf(false) }
+    var photoStatus by remember { mutableStateOf<String?>(null) }
+    var photoError by remember { mutableStateOf(false) }
     var bloodGroup by remember { mutableStateOf("") }
     var bloodDropdownExpanded by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) selectedPhotoPreview = uri
+    val msgPhotoAttached = tr("প্রোফাইল ছবি যুক্ত হয়েছে", "Profile photo attached")
+    val msgPhotoFailed = tr("ছবি প্রক্রিয়াকরণ ব্যর্থ হয়েছে।", "Failed to process image.")
+
+    fun handlePickedAvatarUri(uri: Uri?) {
+        if (uri == null) return
+        selectedPhotoPreview = uri
+        isUploadingPhoto = true
+        photoStatus = null
+        photoError = false
+        scope.launch {
+            val res = uploader.processAndUpload(context, uri, orgConfig)
+            isUploadingPhoto = false
+            res.onSuccess { processed ->
+                photoUrl = processed.primaryUrl
+                val kb = (processed.jpegBytes.size / 1024).coerceAtLeast(1)
+                photoStatus = "$msgPhotoAttached (${kb} KB)"
+                photoError = false
+            }.onFailure { err ->
+                photoError = true
+                photoStatus = err.localizedMessage ?: msgPhotoFailed
+            }
+        }
     }
+
+    val fallbackPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = ::handlePickedAvatarUri
+    )
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = ::handlePickedAvatarUri
+    )
 
     Column(
         modifier = Modifier
@@ -225,16 +265,16 @@ fun AuthScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            val previewModel: Any? = selectedPhotoPreview ?: photoUrl.takeIf { it.isNotBlank() }
                             Surface(
                                 modifier = Modifier.size(60.dp),
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
-                                val model: Any? = selectedPhotoPreview ?: photoUrl.takeIf { it.startsWith("https://") }
-                                if (model != null) {
+                                if (previewModel != null) {
                                     AsyncImage(
-                                        model = model,
+                                        model = previewModel,
                                         contentDescription = "প্রোফাইল ছবি",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(CircleShape)
@@ -249,27 +289,42 @@ fun AuthScreen(
                                 }
                             }
                             AnimatedOutlinedButton(
-                                text = tr("ছবি প্রিভিউ", "Photo Preview"),
+                                text = if (isUploadingPhoto) tr("ছবি প্রস্তুত হচ্ছে...", "Processing...") else tr("ছবি বাছাই ও যুক্ত", "Pick Photo"),
                                 onClick = {
-                                    photoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    runCatching {
+                                        photoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }.onFailure {
+                                        runCatching { fallbackPhotoPicker.launch("image/*") }
+                                    }
                                 },
                                 icon = Icons.Outlined.PhotoCamera,
+                                enabled = !isUploadingPhoto,
                                 accentColor = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.weight(1f),
                                 testTag = "register_photo_picker"
                             )
                         }
 
-                        OutlinedTextField(
-                            value = photoUrl,
-                            onValueChange = { photoUrl = it },
-                            label = { Text("প্রোফাইল ছবির HTTPS লিংক (ঐচ্ছিক)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (!photoStatus.isNullOrBlank()) {
+                            Text(
+                                text = photoStatus!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (photoError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        if (!photoUrl.startsWith("data:image/") && !photoUrl.startsWith("file://")) {
+                            OutlinedTextField(
+                                value = photoUrl,
+                                onValueChange = { photoUrl = it },
+                                label = { Text("প্রোফাইল ছবির HTTPS লিংক (ঐচ্ছিক)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         OutlinedTextField(
                             value = name,
@@ -387,7 +442,7 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (uiState.isLoading) {
+            if (uiState.isLoading || isUploadingPhoto) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center

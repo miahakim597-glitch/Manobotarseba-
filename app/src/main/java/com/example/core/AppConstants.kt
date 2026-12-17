@@ -37,7 +37,7 @@ object AppConstants {
         PermissionDef("manage_activities", "মানবিক কার্যক্রম পরিচালনা"),
         PermissionDef("manage_finance", "আর্থিক হিসাব, অনুদান ও ব্যয়"),
         PermissionDef("manage_notices", "নোটিশ, ঘোষণা ও ইভেন্ট প্রকাশ"),
-        PermissionDef("manage_settings", "সংগঠন ও মিডিয়া সেটিংস")
+        PermissionDef("manage_settings", "সংগঠন ও পদবী সেটিংস")
     )
 
     data class StandardServiceTemplate(

@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -84,7 +85,8 @@ fun HomeScreen(
     onOpenHelplines: () -> Unit,
     onOpenJoinApply: () -> Unit,
     onOpenAdminPanel: () -> Unit,
-    myJoinApplications: List<com.example.data.model.JoinApplication> = emptyList()
+    myJoinApplications: List<com.example.data.model.JoinApplication> = emptyList(),
+    orgConfig: com.example.data.model.OrganizationConfig = com.example.data.model.OrganizationConfig()
 ) {
     val context = LocalContext.current
     var showHomeIdCardDialog by remember { mutableStateOf(false) }
@@ -112,8 +114,8 @@ fun HomeScreen(
                         modifier = Modifier.size(64.dp),
                         shape = CircleShape,
                         color = Color.White,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        shadowElevation = 3.dp
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                        shadowElevation = 4.dp
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.org_logo),
@@ -127,17 +129,20 @@ fun HomeScreen(
                         Text(
                             text = tr(AppConstants.APP_TITLE, "Manobotar Seba"),
                             style = MaterialTheme.typography.titleLarge,
-                            color = onSurface
+                            color = onSurface,
+                            textAlign = TextAlign.Start
                         )
                         Text(
-                            text = tr(AppConstants.ORGANIZATION_NAME, "Cumilla Social Welfare Org."),
+                            text = tr(orgConfig.name.ifBlank { AppConstants.ORGANIZATION_NAME }, "Cumilla Social Welfare Org."),
                             style = MaterialTheme.typography.titleSmall,
-                            color = primary
+                            color = primary,
+                            textAlign = TextAlign.Start
                         )
                         Text(
-                            text = tr(AppConstants.TAGLINE, "Beside People, For Humanity"),
+                            text = tr(orgConfig.tagline.ifBlank { AppConstants.TAGLINE }, "Beside People, For Humanity"),
                             style = MaterialTheme.typography.bodySmall,
-                            color = onSurfaceVariant
+                            color = onSurfaceVariant,
+                            textAlign = TextAlign.Start
                         )
                     }
                 }
@@ -340,10 +345,9 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         IconButton(
-                                            onClick = { QrAndPdfGenerator.shareBloodRequestText(context, req) },
-                                            modifier = Modifier.size(34.dp)
+                                            onClick = { QrAndPdfGenerator.shareBloodRequestText(context, req) }
                                         ) {
-                                            Icon(Icons.Outlined.Share, contentDescription = tr("শেয়ার করুন", "Share"), tint = secondary, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Outlined.Share, contentDescription = tr("শেয়ার করুন", "Share"), tint = secondary, modifier = Modifier.size(20.dp))
                                         }
                                     }
                                 }
@@ -474,14 +478,17 @@ fun HomeScreen(
     if (showHomeIdCardDialog && userProfile != null && userProfile.canAccessOfficialIdCard(myJoinApplications)) {
         val approvedApp = myJoinApplications.firstOrNull { it.status == "approved" }
         val joinedDate = remember(userProfile.createdAt) {
-            userProfile.createdAt?.toDate()?.let { d ->
-                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(d)
-            }.orEmpty()
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+            userProfile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
         }
         val cardType = when {
             userProfile.isAdminOrAbove -> tr("অ্যাডমিন আইডি", "Admin ID")
             approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
             else -> tr("সাংগঠনিক সদস্য আইডি", "Org Member ID")
+        }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val effectiveDob = userProfile.dateOfBirth.ifBlank {
+            com.example.core.IdCardSignatureStore.loadDateOfBirthOverride(context, userProfile.uid)
         }
         DigitalIdCardDialog(
             name = userProfile.name,
@@ -496,9 +503,12 @@ fun HomeScreen(
             statusLabel = if (userProfile.status == "active") tr("সক্রিয়", "Active") else tr("নিষ্ক্রিয়", "Inactive"),
             extraLine = approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
             email = userProfile.email,
+            dateOfBirth = effectiveDob,
             address = userProfile.address.ifBlank { approvedApp?.address.orEmpty() },
             joiningDate = joinedDate,
             cardTypeLabel = cardType,
+            orgName = orgConfig.name,
+            orgTagline = orgConfig.tagline,
             onDismiss = { showHomeIdCardDialog = false }
         )
     }

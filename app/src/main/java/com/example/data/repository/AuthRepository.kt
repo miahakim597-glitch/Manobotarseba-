@@ -7,6 +7,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.filterNonNullMap
 import com.example.data.model.serverTs
 import com.google.firebase.Firebase
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -168,7 +169,35 @@ class AuthRepository(
                 "createdAt" to serverTs(),
                 "updatedAt" to serverTs()
             )
-            db.collection("users").document(uid).set(payload).await()
+            try {
+                db.collection("users").document(uid).set(payload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.startsWith("data:image/")) {
+                    val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                    val fallbackPayload = payload.toMutableMap().apply {
+                        if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                    }
+                    db.collection("users").document(uid).set(fallbackPayload).await()
+                    val fallbackProfile = UserProfile(
+                        id = uid,
+                        uid = uid,
+                        name = name.ifBlank { "ব্যবহারকারী" },
+                        email = email,
+                        phone = phone,
+                        photoURL = shortPhoto,
+                        organizationId = AppConstants.ORGANIZATION_ID,
+                        role = assignedRole,
+                        permissions = assignedPermissions,
+                        status = AppConstants.STATUS_ACTIVE,
+                        position = defaultPosition,
+                        bloodGroup = bloodGroup,
+                        address = address
+                    )
+                    syncDirectoryEntry(fallbackProfile)
+                    return Result.success(fallbackProfile)
+                }
+                throw e
+            }
             val profile = UserProfile(
                 id = uid,
                 uid = uid,
@@ -208,12 +237,24 @@ class AuthRepository(
             val updates = filterNonNullMap(
                 "name" to name.trim(),
                 "phone" to phone.trim(),
-                "photoURL" to photoURL.trim().ifBlank { null },
+                "photoURL" to photoURL.trim(),
                 "bloodGroup" to bloodGroup.trim().ifBlank { null },
                 "address" to address.trim().ifBlank { null },
                 "updatedAt" to serverTs()
             )
-            db.collection("users").document(uid).update(updates).await()
+            try {
+                db.collection("users").document(uid).update(updates).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && photoURL.trim().startsWith("data:image/")) {
+                    val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(photoURL)
+                    val fallbackUpdates = updates.toMutableMap().apply {
+                        if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                    }
+                    db.collection("users").document(uid).update(fallbackUpdates).await()
+                } else {
+                    throw e
+                }
+            }
             val snap = db.collection("users").document(uid).get().await()
             snap.toObject(UserProfile::class.java)?.let { syncDirectoryEntry(it) }
             Result.success(Unit)
@@ -225,21 +266,47 @@ class AuthRepository(
         }
     }
 
+    suspend fun updateOptionalDateOfBirth(dateOfBirth: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val cleanDob = dateOfBirth.trim()
+        if (cleanDob.isBlank()) return
+        runCatching {
+            db.collection("users").document(uid)
+                .update(mapOf("dateOfBirth" to cleanDob, "updatedAt" to serverTs()))
+                .await()
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+        }
+    }
+
     suspend fun syncDirectoryEntry(profile: UserProfile) {
         val dirPath = "member_directory/${profile.uid}"
         try {
             val dirMap = filterNonNullMap(
                 "uid" to profile.uid,
                 "name" to profile.name,
-                "photoURL" to profile.photoURL.ifBlank { null },
+                "photoURL" to profile.photoURL.trim(),
                 "position" to profile.position.ifBlank { null },
                 "role" to profile.role,
                 "status" to profile.status,
                 "organizationId" to profile.organizationId,
                 "updatedAt" to serverTs()
             )
-            db.collection("member_directory").document(profile.uid)
-                .set(dirMap, SetOptions.merge()).await()
+            try {
+                db.collection("member_directory").document(profile.uid)
+                    .set(dirMap, SetOptions.merge()).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && profile.photoURL.startsWith("data:image/")) {
+                    val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(profile.photoURL)
+                    val fallbackDir = dirMap.toMutableMap().apply {
+                        if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                    }
+                    db.collection("member_directory").document(profile.uid)
+                        .set(fallbackDir, SetOptions.merge()).await()
+                } else {
+                    throw e
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -250,6 +317,33 @@ class AuthRepository(
     suspend fun sendPasswordReset(email: String): Result<Unit> {
         return try {
             auth.sendPasswordResetEmail(email.trim()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun hasEmailPasswordProvider(): Boolean {
+        val user = auth.currentUser ?: return false
+        return user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
+    }
+
+    suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String
+    ): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("অ্যাকাউন্ট লগইন করা নেই।"))
+        val email = user.email?.trim().orEmpty()
+        if (email.isBlank()) {
+            return Result.failure(IllegalStateException("এই অ্যাকাউন্টের সাথে কোনো ইমেইল যুক্ত নেই।"))
+        }
+        return try {
+            val credential = EmailAuthProvider.getCredential(email, currentPassword)
+            user.reauthenticate(credential).await()
+            user.updatePassword(newPassword).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -150,7 +150,17 @@ class MessagingRepository(
                 "seen" to false,
                 "createdAt" to serverTs()
             )
-            msgRef.set(msgPayload).await()
+            try {
+                msgRef.set(msgPayload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && imageUrl.trim().startsWith("data:image/")) {
+                    val shortImg = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(imageUrl)
+                    val fb = msgPayload.toMutableMap().apply {
+                        if (shortImg.isNotBlank()) put("imageUrl", shortImg) else remove("imageUrl")
+                    }
+                    msgRef.set(fb).await()
+                } else throw e
+            }
 
             val summaryText = when {
                 text.isNotBlank() -> text.trim().take(120)

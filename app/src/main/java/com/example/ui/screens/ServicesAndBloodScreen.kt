@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bloodtype
 import androidx.compose.material.icons.outlined.Construction
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Eco
 import androidx.compose.material.icons.outlined.Emergency
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.UiState
@@ -77,9 +79,11 @@ fun ServicesAndBloodScreen(
     onRequireAuth: (openRegister: Boolean) -> Unit,
     onOpenHelplines: () -> Unit,
     onSubmitServiceRequest: (ServiceCategory?, String, String, String, String, () -> Unit) -> Unit,
+    onDeleteServiceRequest: (String) -> Unit = {},
     onSaveBloodDonor: (String?, String, String, String, String, Long, String, String, () -> Unit) -> Unit,
     onSaveBloodRequest: (String?, String, String, String, String, String, Long, String, String, () -> Unit) -> Unit,
     onUpdateBloodRequestStatus: (String, String) -> Unit,
+    onDeleteBloodRequest: (String) -> Unit = {},
     onSendTargetedBloodAlert: (String, String, String, String, Long, String, String, () -> Unit) -> Unit
 ) {
     var selectedSubTab by remember(initialSubTab) { mutableStateOf(initialSubTab) }
@@ -156,6 +160,7 @@ fun ServicesAndBloodScreen(
                         onSaveBloodDonor = onSaveBloodDonor,
                         onSaveBloodRequest = onSaveBloodRequest,
                         onUpdateBloodRequestStatus = onUpdateBloodRequestStatus,
+                        onDeleteBloodRequest = onDeleteBloodRequest,
                         onSendTargetedBloodAlert = onSendTargetedBloodAlert
                     )
                 }
@@ -177,7 +182,8 @@ fun ServicesAndBloodScreen(
                         onNewRequest = {
                             requestCategory = null
                             showServiceRequestDialog = true
-                        }
+                        },
+                        onDeleteRequest = onDeleteServiceRequest
                     )
                 }
             }
@@ -280,8 +286,11 @@ private fun ServicesCatalogPane(
 @Composable
 private fun MyServiceRequestsPane(
     myRequestsState: UiState<List<ServiceRequest>>,
-    onNewRequest: () -> Unit
+    onNewRequest: () -> Unit,
+    onDeleteRequest: (String) -> Unit
 ) {
+    var requestToDelete by remember { mutableStateOf<ServiceRequest?>(null) }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             AnimatedOutlinedButton(
@@ -321,7 +330,7 @@ private fun MyServiceRequestsPane(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(req.serviceTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(req.serviceTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                                     StatusPill(
                                         label = serviceStatusLabel(req.status),
                                         color = when (req.status) {
@@ -335,12 +344,54 @@ private fun MyServiceRequestsPane(
                                 Text(req.details, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text("${tr("স্থান", "Location")}: ${req.location} • ${tr("ফোন", "Phone")}: ${req.contactPhone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AnimatedOutlinedButton(
+                                    text = tr("অনুরোধ মুছুন", "Delete Request"),
+                                    onClick = { requestToDelete = req },
+                                    icon = Icons.Outlined.Delete,
+                                    accentColor = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.fillMaxWidth().testTag("delete_service_request_${req.id}")
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    requestToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { requestToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(tr("অনুরোধ মুছে ফেলবেন?", "Delete Request?")) },
+            text = {
+                Text(
+                    text = tr(
+                        "'${target.serviceTitle}' সেবার অনুরোধটি স্থায়ীভাবে মুছে যাবে।",
+                        "This request for '${target.serviceTitle}' will be permanently deleted."
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val id = target.id
+                        requestToDelete = null
+                        onDeleteRequest(id)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_service_request_btn")
+                ) {
+                    Text(tr("মুছুন", "Delete"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { requestToDelete = null }) {
+                    Text(tr("বাতিল", "Cancel"))
+                }
+            }
+        )
     }
 }
 

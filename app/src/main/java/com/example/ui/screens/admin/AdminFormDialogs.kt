@@ -78,6 +78,8 @@ fun MemberFormDialog(
     var joiningDate by remember { mutableStateOf(initial?.joiningDate.orEmpty()) }
     var address by remember { mutableStateOf(initial?.address.orEmpty()) }
     var status by remember { mutableStateOf(initial?.status ?: AppConstants.STATUS_ACTIVE) }
+    var hasPendingPhoto by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -85,8 +87,8 @@ fun MemberFormDialog(
         title = { Text(if (initial == null) "নতুন সদস্য যুক্ত করুন" else "সদস্যের তথ্য সম্পাদনা") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("ফোন *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; validationError = null }, label = { Text("নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it; validationError = null }, label = { Text("ফোন *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("ইমেইল") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
                 ExposedDropdownMenuBox(expanded = bgExp, onExpandedChange = { bgExp = !bgExp }) {
                     OutlinedTextField(
@@ -118,13 +120,24 @@ fun MemberFormDialog(
                     FilterChip(selected = status == "active", onClick = { status = "active" }, label = { Text("সক্রিয়") })
                     FilterChip(selected = status == "inactive", onClick = { status = "inactive" }, label = { Text("নিষ্ক্রিয়") })
                 }
-                ImagePickerUploadField("সদস্যের ছবি", photoURL, { photoURL = it }, orgConfig)
+                ImagePickerUploadField(
+                    label = "সদস্যের ছবি",
+                    imageUrl = photoURL,
+                    onImageUrlChange = { photoURL = it; validationError = null },
+                    orgConfig = orgConfig,
+                    onPendingLocalSelectionChange = { hasPendingPhoto = it }
+                )
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (name.isNotBlank() && phone.isNotBlank()) {
-                    onSave(initial?.id, name, photoURL, phone, email, bloodGroup, position, joiningDate, address, status)
+                when {
+                    name.isBlank() || phone.isBlank() -> validationError = "সদস্যের নাম এবং ফোন নম্বর অবশ্যই লিখুন।"
+                    hasPendingPhoto -> validationError = "ছবি প্রক্রিয়াকরণ শেষ হওয়া পর্যন্ত অপেক্ষা করুন।"
+                    else -> onSave(initial?.id, name.trim(), photoURL.trim(), phone.trim(), email.trim(), bloodGroup, position, joiningDate.trim(), address.trim(), status)
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -150,6 +163,8 @@ fun VolunteerFormDialog(
     var joiningDate by remember { mutableStateOf(initial?.joiningDate.orEmpty()) }
     var address by remember { mutableStateOf(initial?.address.orEmpty()) }
     var status by remember { mutableStateOf(initial?.status ?: AppConstants.STATUS_ACTIVE) }
+    var hasPendingPhoto by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -157,9 +172,9 @@ fun VolunteerFormDialog(
         title = { Text(if (initial == null) "নতুন স্বেচ্ছাসেবক যুক্ত করুন" else "স্বেচ্ছাসেবক সম্পাদনা") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("ফোন *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = skills, onValueChange = { skills = it }, label = { Text("দক্ষতা *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; validationError = null }, label = { Text("নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it; validationError = null }, label = { Text("ফোন *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = skills, onValueChange = { skills = it; validationError = null }, label = { Text("দক্ষতা *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = availability, onValueChange = { availability = it }, label = { Text("সময়সূচি / প্রাপ্যতা *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ExposedDropdownMenuBox(expanded = bgExp, onExpandedChange = { bgExp = !bgExp }) {
                     OutlinedTextField(
@@ -179,13 +194,24 @@ fun VolunteerFormDialog(
                     FilterChip(selected = status == "active", onClick = { status = "active" }, label = { Text("সক্রিয়") })
                     FilterChip(selected = status == "inactive", onClick = { status = "inactive" }, label = { Text("নিষ্ক্রিয়") })
                 }
-                ImagePickerUploadField("স্বেচ্ছাসেবকের ছবি", photoURL, { photoURL = it }, orgConfig)
+                ImagePickerUploadField(
+                    label = "স্বেচ্ছাসেবকের ছবি",
+                    imageUrl = photoURL,
+                    onImageUrlChange = { photoURL = it; validationError = null },
+                    orgConfig = orgConfig,
+                    onPendingLocalSelectionChange = { hasPendingPhoto = it }
+                )
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (name.isNotBlank() && phone.isNotBlank() && skills.isNotBlank()) {
-                    onSave(initial?.id, name, photoURL, phone, skills, availability, bloodGroup, joiningDate, address, status)
+                when {
+                    name.isBlank() || phone.isBlank() || skills.isBlank() -> validationError = "নাম, ফোন নম্বর এবং দক্ষতা অবশ্যই পূরণ করুন।"
+                    hasPendingPhoto -> validationError = "ছবি প্রক্রিয়াকরণ শেষ হওয়া পর্যন্ত অপেক্ষা করুন।"
+                    else -> onSave(initial?.id, name.trim(), photoURL.trim(), phone.trim(), skills.trim(), availability.trim(), bloodGroup, joiningDate.trim(), address.trim(), status)
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -205,6 +231,7 @@ fun ServiceCategoryFormDialog(
     var iconKey by remember { mutableStateOf(initial?.iconKey ?: "other") }
     var active by remember { mutableStateOf(initial?.active ?: true) }
     var sortOrder by remember { mutableStateOf((initial?.sortOrder ?: 1L).toString()) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val iconKeys = listOf("blood", "medical", "food", "education", "winter", "relief", "emergency", "family", "construction", "environment", "volunteer", "other")
 
@@ -214,7 +241,7 @@ fun ServiceCategoryFormDialog(
         title = { Text(if (initial == null) "নতুন সেবা বিভাগ" else "সেবা বিভাগ সম্পাদনা") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("সেবার নাম (বাংলা) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it; validationError = null }, label = { Text("সেবার নাম (বাংলা) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = titleEn, onValueChange = { titleEn = it }, label = { Text("সেবার নাম (ইংরেজি)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("বিবরণ") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = sortOrder, onValueChange = { sortOrder = it }, label = { Text("ক্রম নম্বর") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -238,12 +265,17 @@ fun ServiceCategoryFormDialog(
                     Text("সক্রিয় রাখুন")
                     Switch(checked = active, onCheckedChange = { active = it })
                 }
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (title.isNotBlank()) {
-                    onSave(initial?.id, title, titleEn, description, iconKey, active, sortOrder.toLongOrNull() ?: 1L)
+                if (title.isBlank()) {
+                    validationError = "সেবার নাম (বাংলা) অবশ্যই লিখুন।"
+                } else {
+                    onSave(initial?.id, title.trim(), titleEn.trim(), description.trim(), iconKey, active, sortOrder.toLongOrNull() ?: 1L)
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -330,10 +362,9 @@ fun ActivityFormDialog(
                                         modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))
                                     )
                                     IconButton(
-                                        onClick = { galleryUrls = galleryUrls.filterNot { it == url } },
-                                        modifier = Modifier.size(28.dp)
+                                        onClick = { galleryUrls = galleryUrls.filterNot { it == url } }
                                     ) {
-                                        Icon(Icons.Outlined.Close, contentDescription = tr("সরান", "Remove"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = tr("সরান", "Remove"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -436,6 +467,7 @@ fun ContributionFormDialog(
     var month by remember { mutableStateOf("") }
     var paymentDate by remember { mutableStateOf("") }
     var method by remember { mutableStateOf("বিকাশ / নগদ / নগদ টাকা") }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -458,6 +490,7 @@ fun ContributionFormDialog(
                                     onClick = {
                                         selectedUser = u
                                         memberName = u.name
+                                        validationError = null
                                         userExp = false
                                     }
                                 )
@@ -465,20 +498,25 @@ fun ContributionFormDialog(
                         }
                     }
                 }
-                OutlinedTextField(value = memberName, onValueChange = { memberName = it }, label = { Text("সদস্যের নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = memberName, onValueChange = { memberName = it; validationError = null }, label = { Text("সদস্যের নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = expected, onValueChange = { expected = it }, label = { Text("নির্ধারিত পরিমাণ (৳) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = paid, onValueChange = { paid = it }, label = { Text("পরিশোধিত পরিমাণ (৳) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = month, onValueChange = { month = it }, label = { Text("মাস (যেমন: ডিসেম্বর ২০২৬) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = month, onValueChange = { month = it; validationError = null }, label = { Text("মাস (যেমন: ডিসেম্বর ২০২৬) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = paymentDate, onValueChange = { paymentDate = it }, label = { Text("পরিশোধের তারিখ *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = method, onValueChange = { method = it }, label = { Text("পেমেন্ট মাধ্যম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val expAmt = expected.toDoubleOrNull() ?: 0.0
                 val paidAmt = paid.toDoubleOrNull() ?: 0.0
-                if (memberName.isNotBlank() && month.isNotBlank()) {
-                    onSave(selectedUser?.uid.orEmpty(), memberName, expAmt, paidAmt, month, paymentDate.ifBlank { "আজ" }, method)
+                if (memberName.isBlank() || month.isBlank()) {
+                    validationError = "সদস্যের নাম এবং মাস অবশ্যই লিখুন।"
+                } else {
+                    onSave(selectedUser?.uid.orEmpty(), memberName.trim(), expAmt, paidAmt, month.trim(), paymentDate.trim().ifBlank { "আজ" }, method.trim())
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -496,6 +534,7 @@ fun DonationFormDialog(
     var purpose by remember { mutableStateOf("") }
     var date by remember { mutableStateOf("") }
     var method by remember { mutableStateOf("বিকাশ / ব্যাংক / নগদ") }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -503,18 +542,23 @@ fun DonationFormDialog(
         title = { Text("নতুন অনুদান যুক্ত করুন") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = donorName, onValueChange = { donorName = it }, label = { Text("দাতার নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("পরিমাণ (৳) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = donorName, onValueChange = { donorName = it; validationError = null }, label = { Text("দাতার নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amount, onValueChange = { amount = it; validationError = null }, label = { Text("পরিমাণ (৳) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = purpose, onValueChange = { purpose = it }, label = { Text("উদ্দেশ্য *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("তারিখ *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = method, onValueChange = { method = it }, label = { Text("মাধ্যম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val amt = amount.toDoubleOrNull() ?: 0.0
-                if (donorName.isNotBlank() && amt > 0) {
-                    onSave(donorName, amt, purpose.ifBlank { "সাধারণ তহবিল" }, date.ifBlank { "আজ" }, method)
+                if (donorName.isBlank() || amt <= 0) {
+                    validationError = "দাতার নাম এবং সঠিক অনুদানের পরিমাণ (০-এর বেশি) লিখুন।"
+                } else {
+                    onSave(donorName.trim(), amt, purpose.trim().ifBlank { "সাধারণ তহবিল" }, date.trim().ifBlank { "আজ" }, method.trim())
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -532,6 +576,7 @@ fun ExpenseFormDialog(
     var amount by remember { mutableStateOf("") }
     var date by remember { mutableStateOf("") }
     var paidTo by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -539,18 +584,23 @@ fun ExpenseFormDialog(
         title = { Text("নতুন ব্যয় যুক্ত করুন") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("ব্যয়ের শিরোনাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it; validationError = null }, label = { Text("ব্যয়ের শিরোনাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("বিভাগ *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("পরিমাণ (৳) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amount, onValueChange = { amount = it; validationError = null }, label = { Text("পরিমাণ (৳) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("তারিখ *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = paidTo, onValueChange = { paidTo = it }, label = { Text("প্রাপক (ঐচ্ছিক)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val amt = amount.toDoubleOrNull() ?: 0.0
-                if (title.isNotBlank() && amt > 0) {
-                    onSave(title, category.ifBlank { "কার্যক্রম ব্যয়" }, amt, date.ifBlank { "আজ" }, paidTo)
+                if (title.isBlank() || amt <= 0) {
+                    validationError = "ব্যয়ের শিরোনাম এবং সঠিক পরিমাণ (০-এর বেশি) লিখুন।"
+                } else {
+                    onSave(title.trim(), category.trim().ifBlank { "কার্যক্রম ব্যয়" }, amt, date.trim().ifBlank { "আজ" }, paidTo.trim())
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -572,6 +622,8 @@ fun NoticeFormDialog(
     var location by remember { mutableStateOf(initial?.location.orEmpty()) }
     var imageUrl by remember { mutableStateOf(initial?.imageUrl.orEmpty()) }
     var pinned by remember { mutableStateOf(initial?.pinned ?: false) }
+    var hasPendingPhoto by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -579,8 +631,8 @@ fun NoticeFormDialog(
         title = { Text(if (initial == null) "নতুন নোটিশ / ঘোষণা" else "নোটিশ সম্পাদনা") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("শিরোনাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("বিস্তারিত *") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it; validationError = null }, label = { Text("শিরোনাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = body, onValueChange = { body = it; validationError = null }, label = { Text("বিস্তারিত *") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 Text("ধরন:")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = type == "notice", onClick = { type = "notice" }, label = { Text("নোটিশ") })
@@ -597,13 +649,24 @@ fun NoticeFormDialog(
                     Text("শীর্ষে পিন করুন")
                     Switch(checked = pinned, onCheckedChange = { pinned = it })
                 }
-                ImagePickerUploadField("ছবি (ঐচ্ছিক)", imageUrl, { imageUrl = it }, orgConfig)
+                ImagePickerUploadField(
+                    label = "ছবি (ঐচ্ছিক)",
+                    imageUrl = imageUrl,
+                    onImageUrlChange = { imageUrl = it; validationError = null },
+                    orgConfig = orgConfig,
+                    onPendingLocalSelectionChange = { hasPendingPhoto = it }
+                )
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (title.isNotBlank() && body.isNotBlank()) {
-                    onSave(initial?.id, title, body, type, eventDate, location, imageUrl, pinned)
+                when {
+                    title.isBlank() || body.isBlank() -> validationError = "নোটিশের শিরোনাম এবং বিস্তারিত অবশ্যই লিখুন।"
+                    hasPendingPhoto -> validationError = "ছবি প্রক্রিয়াকরণ শেষ হওয়া পর্যন্ত অপেক্ষা করুন।"
+                    else -> onSave(initial?.id, title.trim(), body.trim(), type, eventDate.trim(), location.trim(), imageUrl.trim(), pinned)
                 }
             }) { Text("প্রকাশ করুন", color = MaterialTheme.colorScheme.primary) }
         },
@@ -622,6 +685,7 @@ fun HelplineFormDialog(
     var phone by remember { mutableStateOf(initial?.phone.orEmpty()) }
     var area by remember { mutableStateOf(initial?.area.orEmpty()) }
     var availableHours by remember { mutableStateOf(initial?.availableHours.orEmpty().ifBlank { "২৪ ঘণ্টা" }) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val cats = listOf(
         "blood" to "রক্ত",
@@ -638,8 +702,8 @@ fun HelplineFormDialog(
         title = { Text(if (initial == null) "নতুন জরুরি হেল্পলাইন" else "হেল্পলাইন সম্পাদনা") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("সেবার নাম / শিরোনাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("ফোন নম্বর *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it; validationError = null }, label = { Text("সেবার নাম / শিরোনাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it; validationError = null }, label = { Text("ফোন নম্বর *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text("এলাকা (যেমন: কুমিল্লা সদর)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = availableHours, onValueChange = { availableHours = it }, label = { Text("উপলব্ধ সময়") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("বিভাগ:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -653,12 +717,17 @@ fun HelplineFormDialog(
                         FilterChip(selected = category == k, onClick = { category = k }, label = { Text(lbl) })
                     }
                 }
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (title.isNotBlank() && phone.isNotBlank()) {
-                    onSave(initial?.id, title, category, phone, area, availableHours)
+                if (title.isBlank() || phone.isBlank()) {
+                    validationError = "সেবার নাম এবং ফোন নম্বর অবশ্যই লিখুন।"
+                } else {
+                    onSave(initial?.id, title.trim(), category, phone.trim(), area.trim(), availableHours.trim())
                 }
             }) { Text("সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },
@@ -681,6 +750,7 @@ fun VolunteerAttendanceDialog(
     }
     var hoursStr by remember { mutableStateOf("4") }
     var remarks by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -693,8 +763,8 @@ fun VolunteerAttendanceDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary
                 )
-                OutlinedTextField(value = activityTitle, onValueChange = { activityTitle = it }, label = { Text("কার্যক্রমের নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("তারিখ *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = activityTitle, onValueChange = { activityTitle = it; validationError = null }, label = { Text("কার্যক্রমের নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = date, onValueChange = { date = it; validationError = null }, label = { Text("তারিখ *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = hoursStr, onValueChange = { hoursStr = it }, label = { Text("স্বেচ্ছাশ্রমের ঘণ্টা (১-২০০) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = remarks, onValueChange = { remarks = it }, label = { Text("মন্তব্য (ঐচ্ছিক)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
@@ -709,13 +779,18 @@ fun VolunteerAttendanceDialog(
                         )
                     }
                 }
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val hrs = (hoursStr.toLongOrNull() ?: 0L).coerceIn(1L, 200L)
-                if (activityTitle.isNotBlank() && date.isNotBlank()) {
-                    onSave(activityTitle, date, hrs, remarks)
+                if (activityTitle.isBlank() || date.isBlank()) {
+                    validationError = "কার্যক্রমের নাম এবং তারিখ অবশ্যই পূরণ করুন।"
+                } else {
+                    onSave(activityTitle.trim(), date.trim(), hrs, remarks.trim())
                 }
             }) { Text("উপস্থিতি সংরক্ষণ", color = MaterialTheme.colorScheme.primary) }
         },

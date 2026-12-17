@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -46,9 +47,9 @@ import com.example.data.model.OrganizationConfig
 import kotlinx.coroutines.launch
 
 /**
- * Implements the full external image upload flow:
- * Select Image (Photo Picker) -> Preview -> Compress -> Upload to External CDN -> Receive HTTPS URL -> Save URL in Firestore -> Display Image.
- * Also permits pasting an existing HTTPS image URL directly.
+ * Full one-tap image picker & uploader:
+ * Pick Photo -> Exif-correct & Compress -> Upload to CDN (if configured) OR attach compact Data URI / persistent file immediately.
+ * Never stalls the user with an unconfigured CDN dead-end.
  */
 @Composable
 fun ImagePickerUploadField(
@@ -66,81 +67,66 @@ fun ImagePickerUploadField(
 
     var localPreviewUri by remember { mutableStateOf<Uri?>(null) }
     var compressedBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var isCompressing by remember { mutableStateOf(false) }
-    var isUploading by remember { mutableStateOf(false) }
+    var isProcessing by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
     val isCdnConfigured = orgConfig.imageUploadMode == "cloudinary_unsigned" ||
         orgConfig.imageUploadMode == "custom_webhook"
 
-    val hasPendingLocalPhoto = compressedBytes != null && imageUrl.isBlank()
+    val hasPendingLocalPhoto = isProcessing
     LaunchedEffect(hasPendingLocalPhoto) {
         onPendingLocalSelectionChange?.invoke(hasPendingLocalPhoto)
     }
 
-    val msgUploadSuccess = tr(
-        "সফলভাবে আপলোড হয়েছে এবং HTTPS লিংক যুক্ত হয়েছে।",
-        "Uploaded successfully and HTTPS link attached."
+    val msgCdnSuccess = tr(
+        "সফলভাবে CDN-এ আপলোড হয়েছে ও লিংক সংযুক্ত হয়েছে।",
+        "Uploaded to CDN and HTTPS link attached."
     )
-    val msgUploadFailed = tr("আপলোড ব্যর্থ হয়েছে।", "Upload failed.")
-    val msgProcessingFailed = tr("ছবি প্রক্রিয়াকরণ ব্যর্থ হয়েছে।", "Image processing failed.")
-    val msgCdnUnconfiguredFormat = tr(
-        "ছবি বাছাই হয়েছে (%d KB)। সরাসরি আপলোডের জন্য অ্যাডমিন > পদবী ও মিডিয়া সেটিংসে Cloudinary/HTTPS সার্ভার সেট করুন, অথবা নিচে ছবির HTTPS লিংক দিন।",
-        "Selected (%d KB). Set up Cloudinary/HTTPS in Admin > Settings for direct upload, or paste an HTTPS link below."
+    val msgLocalReadyFormat = tr(
+        "ছবি সংযুক্ত হয়েছে (%d KB) — সংরক্ষণ করলেই প্রোফাইল/অ্যাপে যুক্ত হবে।",
+        "Photo attached (%d KB) — tap Save to apply."
     )
-    val msgAutoUploadingFormat = tr(
-        "ছবি সংকুচিত হয়েছে (%d KB) — স্বয়ংক্রিয়ভাবে আপলোড হচ্ছে...",
-        "Compressed (%d KB) — uploading automatically..."
-    )
+    val msgProcessFailed = tr("ছবি প্রক্রিয়াকরণ ব্যর্থ হয়েছে।", "Failed to process image.")
 
-    fun uploadBytes(bytes: ByteArray) {
-        isUploading = true
-        isError = false
+    fun handlePickedUri(uri: Uri?) {
+        if (uri == null) return
+        localPreviewUri = uri
         statusMessage = null
+        isError = false
+        isProcessing = true
         scope.launch {
-            val result = uploader.uploadCompressedImage(bytes, orgConfig)
-            isUploading = false
-            result.onSuccess { httpsUrl ->
-                onImageUrlChange(httpsUrl)
-                onUploadSuccess?.invoke(httpsUrl)
+            val res = uploader.processAndUpload(context, uri, orgConfig)
+            isProcessing = false
+            res.onSuccess { processed ->
+                compressedBytes = processed.jpegBytes
+                onImageUrlChange(processed.primaryUrl)
+                onUploadSuccess?.invoke(processed.primaryUrl)
                 localPreviewUri = null
-                compressedBytes = null
-                statusMessage = msgUploadSuccess
+                val kb = (processed.jpegBytes.size / 1024).coerceAtLeast(1)
+                statusMessage = if (processed.uploadedToCdn) {
+                    msgCdnSuccess
+                } else {
+                    msgLocalReadyFormat.format(kb)
+                }
             }.onFailure { err ->
                 isError = true
-                statusMessage = err.localizedMessage ?: msgUploadFailed
+                statusMessage = err.localizedMessage ?: msgProcessFailed
             }
         }
     }
 
+    val galleryFallbackPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = ::handlePickedUri
+    )
+
     val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            localPreviewUri = uri
-            statusMessage = null
-            isError = false
-            isCompressing = true
-            scope.launch {
-                val res = uploader.compressImage(context, uri)
-                isCompressing = false
-                res.onSuccess { bytes ->
-                    compressedBytes = bytes
-                    val kb = (bytes.size / 1024).coerceAtLeast(1)
-                    if (isCdnConfigured) {
-                        statusMessage = msgAutoUploadingFormat.format(kb)
-                        uploadBytes(bytes)
-                    } else {
-                        statusMessage = msgCdnUnconfiguredFormat.format(kb)
-                    }
-                }.onFailure { err ->
-                    isError = true
-                    statusMessage = err.localizedMessage ?: msgProcessingFailed
-                }
-            }
-        }
-    }
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = ::handlePickedUri
+    )
+
+    val isEmbeddedPhoto = imageUrl.startsWith("data:image/") || imageUrl.startsWith("file://")
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -172,40 +158,95 @@ fun ImagePickerUploadField(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AnimatedOutlinedButton(
-                    text = tr("ছবি বাছাই", "Pick Photo"),
+                    text = if (previewModel == null) tr("গ্যালারি থেকে ছবি বাছাই", "Pick Photo")
+                    else tr("ছবি পরিবর্তন করুন", "Change Photo"),
                     onClick = {
-                        picker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        runCatching {
+                            picker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }.onFailure {
+                            runCatching { galleryFallbackPicker.launch("image/*") }
+                        }
                     },
                     icon = Icons.Outlined.PhotoLibrary,
-                    enabled = !isCompressing && !isUploading,
-                    accentColor = MaterialTheme.colorScheme.secondary,
+                    enabled = !isProcessing,
+                    filledTint = true,
+                    accentColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                     testTag = "pick_image_button"
                 )
                 AnimatedOutlinedButton(
-                    text = if (isUploading) tr("আপলোড হচ্ছে...", "Uploading...") else tr("CDN আপলোড", "CDN Upload"),
+                    text = tr("ফাইল", "Files"),
                     onClick = {
-                        val bytes = compressedBytes ?: return@AnimatedOutlinedButton
-                        uploadBytes(bytes)
+                        runCatching { galleryFallbackPicker.launch("image/*") }
                     },
-                    icon = Icons.Outlined.CloudUpload,
-                    enabled = compressedBytes != null && !isCompressing && !isUploading,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    filledTint = true,
-                    modifier = Modifier.weight(1f),
-                    testTag = "upload_image_button"
+                    enabled = !isProcessing,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    testTag = "pick_image_files_button"
                 )
             }
+            if ((isCdnConfigured && compressedBytes != null && !imageUrl.startsWith("https://")) || previewModel != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isCdnConfigured && compressedBytes != null && !imageUrl.startsWith("https://")) {
+                        AnimatedOutlinedButton(
+                            text = tr("CDN আপলোড", "CDN Upload"),
+                            onClick = {
+                                val bytes = compressedBytes ?: return@AnimatedOutlinedButton
+                                isProcessing = true
+                                isError = false
+                                scope.launch {
+                                    val res = uploader.uploadCompressedImage(bytes, orgConfig)
+                                    isProcessing = false
+                                    res.onSuccess { httpsUrl ->
+                                        onImageUrlChange(httpsUrl)
+                                        onUploadSuccess?.invoke(httpsUrl)
+                                        statusMessage = msgCdnSuccess
+                                    }.onFailure { err ->
+                                        isError = true
+                                        statusMessage = err.localizedMessage ?: msgProcessFailed
+                                    }
+                                }
+                            },
+                            icon = Icons.Outlined.CloudUpload,
+                            enabled = !isProcessing,
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f),
+                            testTag = "upload_image_button"
+                        )
+                    }
+                    if (previewModel != null) {
+                        AnimatedOutlinedButton(
+                            text = tr("ছবি সরান", "Remove"),
+                            onClick = {
+                                localPreviewUri = null
+                                compressedBytes = null
+                                statusMessage = null
+                                isError = false
+                                onImageUrlChange("")
+                            },
+                            icon = Icons.Outlined.Close,
+                            enabled = !isProcessing,
+                            accentColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                            testTag = "remove_image_button"
+                        )
+                    }
+                }
+            }
 
-            if (isCompressing || isUploading) {
+            if (isProcessing) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isCompressing) tr("ছবি সংকুচিত হচ্ছে...", "Compressing image...") else tr("এক্সটার্নাল সার্ভারে আপলোড হচ্ছে...", "Uploading to external server..."),
+                        text = tr("ছবি সংকুচিত ও প্রস্তুত হচ্ছে...", "Compressing & preparing photo..."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -214,50 +255,79 @@ fun ImagePickerUploadField(
 
             if (!statusMessage.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = statusMessage!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                )
-            } else if (!isCdnConfigured && imageUrl.isBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = tr(
-                        "টিপস: গ্যালারি থেকে সরাসরি ছবি পোস্ট করতে অ্যাডমিন > সেটিংস থেকে ফ্রি Cloudinary Preset যুক্ত করুন অথবা নিচে HTTPS লিংক বসান।",
-                        "Tip: Configure a free Cloudinary preset in Admin > Settings for direct photo uploads, or paste an HTTPS link below."
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!isError) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = statusMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = imageUrl,
-                onValueChange = {
-                    if (it.isBlank()) {
-                        localPreviewUri = null
-                        compressedBytes = null
+            if (isEmbeddedPhoto) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = tr("ডিভাইস থেকে ছবি সংযুক্ত আছে", "Photo attached from device"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    onImageUrlChange(it)
-                },
-                label = { Text(tr("ছবির HTTPS লিংক (সরাসরি বা আপলোডকৃত)", "Image HTTPS Link (Direct or Uploaded)")) },
-                singleLine = true,
-                trailingIcon = if (imageUrl.isNotBlank() || localPreviewUri != null) {
-                    {
-                        IconButton(onClick = {
+                }
+            } else {
+                OutlinedTextField(
+                    value = imageUrl,
+                    onValueChange = {
+                        if (it.isBlank()) {
                             localPreviewUri = null
                             compressedBytes = null
-                            statusMessage = null
-                            isError = false
-                            onImageUrlChange("")
-                        }) {
-                            Icon(Icons.Outlined.Close, contentDescription = tr("ছবি সরান", "Remove photo"))
                         }
-                    }
-                } else null,
-                modifier = Modifier.fillMaxWidth()
-            )
+                        onImageUrlChange(it)
+                    },
+                    label = { Text(tr("অথবা ছবির HTTPS লিংক দিন (ঐচ্ছিক)", "Or paste HTTPS image link (optional)")) },
+                    singleLine = true,
+                    trailingIcon = if (imageUrl.isNotBlank() || localPreviewUri != null) {
+                        {
+                            IconButton(onClick = {
+                                localPreviewUri = null
+                                compressedBytes = null
+                                statusMessage = null
+                                isError = false
+                                onImageUrlChange("")
+                            }) {
+                                Icon(Icons.Outlined.Close, contentDescription = tr("ছবি সরান", "Remove photo"))
+                            }
+                        }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

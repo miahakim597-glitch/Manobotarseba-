@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Bloodtype
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Event
@@ -88,6 +89,8 @@ fun NotificationsScreen(
     onToggleNotifications: (Boolean) -> Unit,
     onOpenSystemSettings: () -> Unit,
     onMarkRead: (AppNotification) -> Unit,
+    canDelete: (AppNotification) -> Boolean = { false },
+    onDeleteNotification: (AppNotification) -> Unit = {},
     onBack: () -> Unit
 ) {
     val active = notificationsEnabled && hasSystemPermission
@@ -141,7 +144,10 @@ fun NotificationsScreen(
                             )
                             Text(
                                 text = when {
-                                    active -> tr("নতুন নোটিশ, রক্তের অনুরোধ, কার্যক্রম ও বার্তা রিয়েল-টাইমে অ্যালার্ট আকারে পাবেন।", "Receive real-time alerts for notices, blood requests, activities, and messages.")
+                                    active -> tr(
+                                        "নতুন নোটিশ, রক্তের অনুরোধ ও বার্তা রিয়েল-টাইমে পাবেন। প্রতিদিন রাত ১২:০০টার পর ২৪ ঘণ্টার পুরোনো বিজ্ঞপ্তি স্বয়ংক্রিয়ভাবে মুছে যায়।",
+                                        "Receive real-time alerts. Notifications auto-clear daily after 12:00 AM midnight."
+                                    )
                                     notificationsEnabled && !hasSystemPermission -> tr("ডিভাইসের নোটিফিকেশন অনুমতি প্রয়োজন।", "Device notification permission is required.")
                                     else -> tr("জরুরি রক্তের অনুরোধ ও নোটিশ পেতে চালু করুন।", "Enable to receive urgent blood alerts and notices.")
                                 },
@@ -214,6 +220,15 @@ fun NotificationsScreen(
                             }
                             if (!notif.read) {
                                 StatusPill(label = tr("নতুন", "New"), color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (canDelete(notif)) {
+                                IconButton(onClick = { onDeleteNotification(notif) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = tr("বিজ্ঞপ্তি মুছুন", "Delete Notification"),
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
                     }

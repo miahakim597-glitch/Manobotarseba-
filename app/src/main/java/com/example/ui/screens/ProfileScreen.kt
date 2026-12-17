@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
@@ -25,16 +30,23 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -44,6 +56,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
@@ -57,21 +70,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.AppConstants
 import com.example.core.AppPreferences
+import com.example.core.IdCardSignatureStore
 import com.example.core.QrAndPdfGenerator
 import com.example.core.UiState
+import com.example.core.formatDateOfBirthWithDayYear
 import com.example.core.tr
 import com.example.data.model.JoinApplication
 import com.example.data.model.MemberContribution
@@ -95,9 +116,13 @@ fun ProfileScreen(
     onToggleNotifications: (Boolean) -> Unit,
     onOpenLogin: () -> Unit,
     onOpenRegister: () -> Unit,
-    onUpdateProfile: (String, String, String, String, String, () -> Unit) -> Unit,
+    onUpdateProfile: (String, String, String, String, String, String, () -> Unit) -> Unit,
     onSubmitJoinApplication: (String, String, String, String, String, String, String, String, String, () -> Unit) -> Unit,
+    onDeleteJoinApplication: (String) -> Unit = {},
     onOpenAdminPanel: () -> Unit,
+    hasEmailPasswordProvider: Boolean = true,
+    onChangePassword: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "") },
+    onSendPasswordReset: (String) -> Unit = {},
     onRetryProfile: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
@@ -108,6 +133,8 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showIdCardDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var joinAppToDelete by remember { mutableStateOf<JoinApplication?>(null) }
 
     val bg = MaterialTheme.colorScheme.background
     val primary = MaterialTheme.colorScheme.primary
@@ -243,24 +270,123 @@ fun ProfileScreen(
                         val apps = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
                         val officialPos = profile.officialPosition
                         val canAccessIdCard = profile.canAccessOfficialIdCard(apps)
+                        val profileDob = remember(profile.uid, profile.dateOfBirth, showEditDialog, showIdCardDialog) {
+                            profile.dateOfBirth.ifBlank {
+                                IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                            }
+                        }
+                        val coroutineScope = rememberCoroutineScope()
+                        val avatarUploader = remember { com.example.data.media.ImageUploadService() }
+                        var isUploadingAvatar by remember { mutableStateOf(false) }
+                        var pendingAvatarUri by remember { mutableStateOf<android.net.Uri?>(null) }
+                        var avatarError by remember { mutableStateOf<String?>(null) }
+                        val errAvatarFailed = tr("প্রোফাইল ছবি যুক্ত করতে সমস্যা হয়েছে।", "Failed to attach profile picture.")
+
+                        fun handleAvatarPicked(uri: android.net.Uri?) {
+                            if (uri == null) return
+                            pendingAvatarUri = uri
+                            isUploadingAvatar = true
+                            avatarError = null
+                            coroutineScope.launch {
+                                val res = avatarUploader.processAndUpload(context, uri, orgConfig)
+                                res.onSuccess { processed ->
+                                    onUpdateProfile(
+                                        profile.name,
+                                        profile.phone,
+                                        processed.primaryUrl,
+                                        profile.bloodGroup,
+                                        profile.address,
+                                        profileDob
+                                    ) {
+                                        isUploadingAvatar = false
+                                        pendingAvatarUri = null
+                                    }
+                                }.onFailure { err ->
+                                    isUploadingAvatar = false
+                                    pendingAvatarUri = null
+                                    avatarError = err.localizedMessage ?: errAvatarFailed
+                                }
+                            }
+                        }
+
+                        val avatarFallbackPicker = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.GetContent(),
+                            onResult = ::handleAvatarPicked
+                        )
+                        val avatarPicker = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.PickVisualMedia(),
+                            onResult = ::handleAvatarPicked
+                        )
+
+                        fun launchGalleryAvatarPicker() {
+                            runCatching {
+                                avatarPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }.onFailure {
+                                runCatching { avatarFallbackPicker.launch("image/*") }
+                            }
+                        }
+
                         EmbossedCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (profile.photoURL.isNotBlank()) {
-                                    AsyncImage(
-                                        model = profile.photoURL,
-                                        contentDescription = profile.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(68.dp).clip(CircleShape)
-                                    )
-                                } else {
-                                    Surface(
-                                        modifier = Modifier.size(68.dp),
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Outlined.Person, contentDescription = null, tint = primary, modifier = Modifier.size(32.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !isUploadingAvatar) {
+                                            launchGalleryAvatarPicker()
+                                        }
+                                        .testTag("profile_avatar_pick_btn")
+                                ) {
+                                    val avatarPreviewModel: Any? = pendingAvatarUri ?: profile.photoURL.takeIf { it.isNotBlank() }
+                                    if (avatarPreviewModel != null) {
+                                        AsyncImage(
+                                            model = avatarPreviewModel,
+                                            contentDescription = profile.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                        )
+                                    } else {
+                                        Surface(
+                                            modifier = Modifier.fillMaxSize(),
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Outlined.Person, contentDescription = null, tint = primary, modifier = Modifier.size(34.dp))
+                                            }
+                                        }
+                                    }
+                                    if (isUploadingAvatar) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp, color = primary)
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = primary,
+                                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .align(Alignment.BottomEnd)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.PhotoCamera,
+                                                    contentDescription = tr("প্রোফাইল ছবি পরিবর্তন করুন", "Change profile picture"),
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -284,8 +410,38 @@ fun ProfileScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AnimatedOutlinedButton(
+                                    text = tr("গ্যালারি থেকে ছবি", "Gallery Photo"),
+                                    onClick = { launchGalleryAvatarPicker() },
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    enabled = !isUploadingAvatar,
+                                    accentColor = primary,
+                                    modifier = Modifier.weight(1f).testTag("profile_gallery_avatar_btn")
+                                )
+                                AnimatedOutlinedButton(
+                                    text = tr("ফাইল থেকে ছবি", "From Files"),
+                                    onClick = {
+                                        runCatching { avatarFallbackPicker.launch("image/*") }
+                                    },
+                                    icon = Icons.Outlined.FolderOpen,
+                                    enabled = !isUploadingAvatar,
+                                    accentColor = secondary,
+                                    modifier = Modifier.weight(1f).testTag("profile_files_avatar_btn")
+                                )
+                            }
+                            if (!avatarError.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(avatarError!!, style = MaterialTheme.typography.bodySmall, color = errorCol)
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val formattedDob = formatDateOfBirthWithDayYear(profileDob)
                             ProfileDetailRow(tr("ইমেইল", "Email"), profile.email)
+                            ProfileDetailRow(tr("জন্ম তারিখ", "Date of Birth"), formattedDob.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
                             ProfileDetailRow(tr("ফোন", "Phone"), profile.phone.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
                             ProfileDetailRow(tr("রক্তের গ্রুপ", "Blood Group"), profile.bloodGroup.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
                             ProfileDetailRow(tr("ঠিকানা", "Address"), profile.address.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
@@ -375,6 +531,7 @@ fun ProfileScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                             }
+                            val pendingApp = apps.firstOrNull { it.status == "pending" }
                             AnimatedOutlinedButton(
                                 text = if (hasPendingApp) tr("আবেদন পুনরায় জমা দিন / আপডেট করুন", "Submit Another Application")
                                 else tr("স্বেচ্ছাসেবক / সদস্য হওয়ার আবেদন করুন", "Apply to Join as Volunteer / Member"),
@@ -384,6 +541,17 @@ fun ProfileScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 testTag = "profile_apply_join_btn"
                             )
+                            if (pendingApp != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AnimatedOutlinedButton(
+                                    text = tr("আবেদন বাতিল / মুছুন", "Cancel / Delete Application"),
+                                    onClick = { joinAppToDelete = pendingApp },
+                                    icon = Icons.Outlined.Delete,
+                                    accentColor = errorCol,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    testTag = "profile_delete_join_app_btn"
+                                )
+                            }
                         }
                     }
 
@@ -415,6 +583,19 @@ fun ProfileScreen(
                             notificationsEnabled = notificationsEnabled,
                             hasSystemPermission = hasSystemPermission,
                             onToggleNotifications = onToggleNotifications
+                        )
+                    }
+
+                    item {
+                        AccountSecurityCard(
+                            email = profile.email,
+                            hasPasswordLogin = hasEmailPasswordProvider,
+                            onOpenChangePassword = { showChangePasswordDialog = true },
+                            onSendPasswordReset = {
+                                if (profile.email.isNotBlank()) {
+                                    onSendPasswordReset(profile.email)
+                                }
+                            }
                         )
                     }
 
@@ -499,13 +680,33 @@ fun ProfileScreen(
                 }
 
                 if (showEditDialog) {
+                    val savedDob = profile.dateOfBirth.ifBlank {
+                        IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                    }
                     EditProfileDialog(
                         profile = profile,
+                        initialDateOfBirth = savedDob,
                         orgConfig = orgConfig,
                         onDismiss = { showEditDialog = false },
-                        onSave = { name, phone, photo, bg, addr ->
-                            onUpdateProfile(name, phone, photo, bg, addr) {
+                        onSave = { name, phone, photo, bg, addr, dob ->
+                            if (dob.isNotBlank()) {
+                                IdCardSignatureStore.saveDateOfBirthOverride(context, profile.uid, dob)
+                            }
+                            onUpdateProfile(name, phone, photo, bg, addr, dob) {
                                 showEditDialog = false
+                            }
+                        }
+                    )
+                }
+
+                if (showChangePasswordDialog) {
+                    ChangePasswordDialog(
+                        userEmail = profile.email,
+                        onDismiss = { showChangePasswordDialog = false },
+                        onSubmit = onChangePassword,
+                        onSendResetEmail = {
+                            if (profile.email.isNotBlank()) {
+                                onSendPasswordReset(profile.email)
                             }
                         }
                     )
@@ -516,9 +717,11 @@ fun ProfileScreen(
                     val approvedApp = appsForIdCheck.firstOrNull { it.status == "approved" }
                     val officialPos = profile.officialPosition
                     val joinedDate = remember(profile.createdAt) {
-                        profile.createdAt?.toDate()?.let { d ->
-                            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(d)
-                        }.orEmpty()
+                        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                        profile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
+                    }
+                    val effectiveDob = profile.dateOfBirth.ifBlank {
+                        IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
                     }
                     val cardType = when {
                         profile.isAdminOrAbove -> tr("অ্যাডমিন আইডি", "Admin ID")
@@ -538,6 +741,7 @@ fun ProfileScreen(
                         statusLabel = if (profile.status == "active") tr("সক্রিয়", "Active") else tr("নিষ্ক্রিয়", "Inactive"),
                         extraLine = approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
                         email = profile.email,
+                        dateOfBirth = effectiveDob,
                         address = profile.address.ifBlank { approvedApp?.address.orEmpty() },
                         joiningDate = joinedDate,
                         cardTypeLabel = cardType,
@@ -558,6 +762,40 @@ fun ProfileScreen(
                         onSubmit = { nm, ph, em, bg, addr, type, sk, av, reason ->
                             onSubmitJoinApplication(nm, ph, em, bg, addr, type, sk, av, reason) {
                                 showJoinDialog = false
+                            }
+                        }
+                    )
+                }
+
+                joinAppToDelete?.let { pending ->
+                    AlertDialog(
+                        onDismissRequest = { joinAppToDelete = null },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        title = { Text(tr("আবেদন মুছে ফেলবেন?", "Delete Application?")) },
+                        text = {
+                            Text(
+                                text = tr(
+                                    "আপনার অপেক্ষমাণ স্বেচ্ছাসেবক / সদস্য আবেদনটি স্থায়ীভাবে মুছে যাবে।",
+                                    "Your pending volunteer/member application will be permanently deleted."
+                                ),
+                                color = onSurfaceVariant
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    val targetId = pending.id
+                                    joinAppToDelete = null
+                                    onDeleteJoinApplication(targetId)
+                                },
+                                modifier = Modifier.testTag("confirm_delete_join_app_btn")
+                            ) {
+                                Text(tr("মুছে ফেলুন", "Delete"), color = errorCol)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { joinAppToDelete = null }) {
+                                Text(tr("বাতিল", "Cancel"))
                             }
                         }
                     )
@@ -712,9 +950,10 @@ private fun ProfileDetailRow(label: String, value: String) {
 @Composable
 private fun EditProfileDialog(
     profile: UserProfile,
+    initialDateOfBirth: String,
     orgConfig: OrganizationConfig,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(profile.name) }
     var phone by remember { mutableStateOf(profile.phone) }
@@ -722,6 +961,25 @@ private fun EditProfileDialog(
     var bloodGroup by remember { mutableStateOf(profile.bloodGroup) }
     var bgExpanded by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf(profile.address) }
+
+    val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    val days = (1..31).map { it.toString().padStart(2, '0') }
+    val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+    val years = (currentYear downTo 1945).map { it.toString() }
+    val parsedDob = com.example.core.parseDateOfBirthParts(initialDateOfBirth)
+
+    var dobSet by remember(initialDateOfBirth) { mutableStateOf(parsedDob != null) }
+    var selectedDay by remember(initialDateOfBirth) { mutableStateOf(parsedDob?.first?.takeIf { it in days } ?: "01") }
+    var selectedMonth by remember(initialDateOfBirth) { mutableStateOf(parsedDob?.second?.takeIf { it in months } ?: "Jan") }
+    var selectedYear by remember(initialDateOfBirth) { mutableStateOf(parsedDob?.third?.takeIf { it in years } ?: "2000") }
+    var dayExpanded by remember { mutableStateOf(false) }
+    var monthExpanded by remember { mutableStateOf(false) }
+    var yearExpanded by remember { mutableStateOf(false) }
+    var hasPendingUpload by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val errNameRequired = tr("অনুগ্রহ করে আপনার নাম লিখুন।", "Please enter your name.")
+    val errPhotoProcessing = tr("ছবি প্রস্তুত হচ্ছে, কয়েক সেকেন্ড অপেক্ষা করুন।", "Photo is still processing, please wait a moment.")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -732,7 +990,13 @@ private fun EditProfileDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(tr("নাম *", "Name *")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; validationError = null },
+                    label = { Text(tr("নাম *", "Name *")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(tr("ফোন নম্বর *", "Phone Number *")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ExposedDropdownMenuBox(expanded = bgExpanded, onExpandedChange = { bgExpanded = !bgExpanded }) {
                     OutlinedTextField(
@@ -749,22 +1013,367 @@ private fun EditProfileDialog(
                         }
                     }
                 }
+
+                Text(
+                    text = tr("জন্ম তারিখ (দিন, মাস ও সাল — আইডি কার্ডের জন্য)", "Date of Birth (Day, Month & Year — for ID Card)"),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExposedDropdownMenuBox(
+                        expanded = dayExpanded,
+                        onExpandedChange = { dayExpanded = !dayExpanded },
+                        modifier = Modifier.weight(0.9f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedDay,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(tr("দিন", "Day")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(dayExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = dayExpanded, onDismissRequest = { dayExpanded = false }) {
+                            days.forEach { d ->
+                                DropdownMenuItem(text = { Text(d) }, onClick = { selectedDay = d; dobSet = true; dayExpanded = false })
+                            }
+                        }
+                    }
+                    ExposedDropdownMenuBox(
+                        expanded = monthExpanded,
+                        onExpandedChange = { monthExpanded = !monthExpanded },
+                        modifier = Modifier.weight(1.05f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedMonth,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(tr("মাস", "Month")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(monthExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = monthExpanded, onDismissRequest = { monthExpanded = false }) {
+                            months.forEach { m ->
+                                DropdownMenuItem(text = { Text(m) }, onClick = { selectedMonth = m; dobSet = true; monthExpanded = false })
+                            }
+                        }
+                    }
+                    ExposedDropdownMenuBox(
+                        expanded = yearExpanded,
+                        onExpandedChange = { yearExpanded = !yearExpanded },
+                        modifier = Modifier.weight(1.15f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedYear,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(tr("সাল", "Year")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(yearExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = yearExpanded, onDismissRequest = { yearExpanded = false }) {
+                            years.forEach { y ->
+                                DropdownMenuItem(text = { Text(y) }, onClick = { selectedYear = y; dobSet = true; yearExpanded = false })
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(tr("ঠিকানা", "Address")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ImagePickerUploadField(
                     label = tr("প্রোফাইল ছবি", "Profile Photo"),
                     imageUrl = photo,
                     onImageUrlChange = { photo = it },
-                    orgConfig = orgConfig
+                    orgConfig = orgConfig,
+                    onPendingLocalSelectionChange = { hasPendingUpload = it }
                 )
+                if (!validationError.isNullOrBlank()) {
+                    Text(
+                        text = validationError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (name.isNotBlank()) onSave(name, phone, photo, bloodGroup, address)
-            }) { Text(tr("সংরক্ষণ করুন", "Save"), color = MaterialTheme.colorScheme.primary) }
+            TextButton(
+                enabled = !hasPendingUpload,
+                onClick = {
+                    when {
+                        hasPendingUpload -> validationError = errPhotoProcessing
+                        name.isBlank() -> validationError = errNameRequired
+                        else -> {
+                            val finalDob = if (dobSet) "$selectedDay $selectedMonth $selectedYear" else ""
+                            onSave(name, phone, photo, bloodGroup, address, finalDob)
+                        }
+                    }
+                }
+            ) { Text(tr("সংরক্ষণ করুন", "Save"), color = MaterialTheme.colorScheme.primary) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(tr("বাতিল", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    )
+}
+
+@Composable
+private fun AccountSecurityCard(
+    email: String,
+    hasPasswordLogin: Boolean,
+    onOpenChangePassword: () -> Unit,
+    onSendPasswordReset: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+
+    EmbossedCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = null,
+                tint = primary
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("অ্যাকাউন্ট নিরাপত্তা ও পাসওয়ার্ড", "Account Security & Password"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = onSurface
+                )
+                Text(
+                    text = if (hasPasswordLogin) tr(
+                        "অ্যাকাউন্ট সুরক্ষিত রাখতে নিয়মিত আপনার পাসওয়ার্ড হালনাগাদ করুন।",
+                        "Keep your account secure by updating your password regularly."
+                    ) else tr(
+                        "আপনার অ্যাকাউন্টটি ইমেইল/সেশন যাচাইকৃত। প্রয়োজনে রিসেট লিংক পাঠিয়ে পাসওয়ার্ড সেট করুন।",
+                        "Signed in via linked provider. Send a reset email to set or update password."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        if (hasPasswordLogin) {
+            AnimatedOutlinedButton(
+                text = tr("পাসওয়ার্ড পরিবর্তন করুন", "Change Password"),
+                onClick = onOpenChangePassword,
+                icon = Icons.Outlined.Lock,
+                filledTint = true,
+                accentColor = primary,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "profile_change_password_btn"
+            )
+        } else if (email.isNotBlank()) {
+            AnimatedOutlinedButton(
+                text = tr("পাসওয়ার্ড সেট / রিসেট ইমেইল পাঠান", "Send Set/Reset Password Email"),
+                onClick = onSendPasswordReset,
+                icon = Icons.Outlined.Lock,
+                accentColor = secondary,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "profile_reset_password_btn"
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    userEmail: String,
+    onDismiss: () -> Unit,
+    onSubmit: (currentPassword: String, newPassword: String, confirmPassword: String, onResult: (Boolean, String) -> Unit) -> Unit,
+    onSendResetEmail: () -> Unit
+) {
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showCurrent by remember { mutableStateOf(false) }
+    var showNew by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var feedbackMsg by remember { mutableStateOf<String?>(null) }
+    var isSuccess by remember { mutableStateOf(false) }
+
+    val primary = MaterialTheme.colorScheme.primary
+    val errorCol = MaterialTheme.colorScheme.error
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = tr("পাসওয়ার্ড পরিবর্তন করুন", "Change Password"),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (userEmail.isNotBlank()) {
+                    Text(
+                        text = "${tr("অ্যাকাউন্ট", "Account")}: $userEmail",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = primary
+                    )
+                }
+
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = { currentPassword = it; feedbackMsg = null },
+                    label = { Text(tr("বর্তমান পাসওয়ার্ড *", "Current Password *")) },
+                    singleLine = true,
+                    enabled = !isSubmitting && !isSuccess,
+                    visualTransformation = if (showCurrent) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showCurrent = !showCurrent }) {
+                            Icon(
+                                imageVector = if (showCurrent) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = tr("পাসওয়ার্ড দেখুন/লুকান", "Toggle visibility")
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("current_password_input")
+                )
+
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it; feedbackMsg = null },
+                    label = { Text(tr("নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *", "New Password (min 6 chars) *")) },
+                    singleLine = true,
+                    enabled = !isSubmitting && !isSuccess,
+                    visualTransformation = if (showNew) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showNew = !showNew }) {
+                            Icon(
+                                imageVector = if (showNew) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = tr("পাসওয়ার্ড দেখুন/লুকান", "Toggle visibility")
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("new_password_input")
+                )
+
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; feedbackMsg = null },
+                    label = { Text(tr("নতুন পাসওয়ার্ড নিশ্চিত করুন *", "Confirm New Password *")) },
+                    singleLine = true,
+                    enabled = !isSubmitting && !isSuccess,
+                    isError = confirmPassword.isNotEmpty() && confirmPassword != newPassword,
+                    visualTransformation = if (showConfirm) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showConfirm = !showConfirm }) {
+                            Icon(
+                                imageVector = if (showConfirm) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = tr("পাসওয়ার্ড দেখুন/লুকান", "Toggle visibility")
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("confirm_password_input")
+                )
+
+                if (confirmPassword.isNotEmpty() && confirmPassword != newPassword) {
+                    Text(
+                        text = tr("পাসওয়ার্ড দুটি মিলছে না।", "Passwords do not match."),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = errorCol
+                    )
+                }
+
+                if (feedbackMsg != null) {
+                    Surface(
+                        color = (if (isSuccess) primary else errorCol).copy(alpha = 0.12f),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = feedbackMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSuccess) primary else errorCol,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (!isSuccess && userEmail.isNotBlank()) {
+                    val resetSentMsg = tr(
+                        "আপনার ইমেইলে পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে।",
+                        "Password reset link sent to your email."
+                    )
+                    TextButton(
+                        onClick = {
+                            onSendResetEmail()
+                            feedbackMsg = resetSentMsg
+                        },
+                        enabled = !isSubmitting
+                    ) {
+                        Text(
+                            text = tr("বর্তমান পাসওয়ার্ড ভুলে গেছেন? ইমেইলে রিসেট লিংক নিন", "Forgot current password? Send reset email"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = primary
+                        )
+                    }
+                }
+
+                if (isSubmitting) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(tr("পাসওয়ার্ড পরিবর্তন হচ্ছে...", "Updating password..."), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (isSuccess) {
+                TextButton(onClick = onDismiss) {
+                    Text(tr("সম্পন্ন", "Done"), color = primary)
+                }
+            } else {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        feedbackMsg = null
+                        onSubmit(currentPassword, newPassword, confirmPassword) { ok, msg ->
+                            isSubmitting = false
+                            isSuccess = ok
+                            feedbackMsg = msg
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_change_password_btn")
+                ) {
+                    Text(tr("পরিবর্তন করুন", "Update"), color = primary)
+                }
+            }
+        },
+        dismissButton = {
+            if (!isSuccess) {
+                TextButton(enabled = !isSubmitting, onClick = onDismiss) {
+                    Text(tr("বাতিল", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     )
 }
