@@ -2,8 +2,11 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppNotificationHelper
+import com.example.core.NotificationRetention
 import com.example.core.UiState
 import com.example.core.toBengaliErrorMessage
+import com.example.data.media.AppMediaContextHolder
 import com.example.data.model.AppNotification
 import com.example.data.model.BloodDonor
 import com.example.data.model.BloodRequest
@@ -15,10 +18,12 @@ import com.example.data.model.JoinApplication
 import com.example.data.model.MemberContribution
 import com.example.data.model.MemberDirectoryEntry
 import com.example.data.model.NoticeItem
+import com.example.data.model.OrgMember
 import com.example.data.model.OrganizationConfig
 import com.example.data.model.ServiceCategory
 import com.example.data.model.ServiceRequest
 import com.example.data.model.UserProfile
+import com.example.data.model.Volunteer
 import com.example.data.repository.AdminAndFinanceRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.MessagingRepository
@@ -133,55 +138,46 @@ class MainUserViewModel(
         activeMemberStream { uid -> msgRepo.observeConversations(uid) }
     val myJoinApplications: StateFlow<UiState<List<JoinApplication>>> =
         activeMemberStream { uid -> orgRepo.observeMyJoinApplications(uid) }
+    val myMemberRecords: StateFlow<UiState<List<OrgMember>>> =
+        activeMemberStream { uid -> orgRepo.observeMyMemberRecords(uid) }
+    val myVolunteerRecords: StateFlow<List<Volunteer>> =
+        if (currentUserId == null) {
+            flowOf(emptyList<Volunteer>()).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        } else {
+            isActiveMemberFlow
+                .flatMapLatest { active -> if (active) orgRepo.observeMyVolunteerRecords(currentUserId) else flowOf(emptyList()) }
+                .catch { error ->
+                    val fsError = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
 
     private val _guestReadIds = MutableStateFlow<Set<String>>(emptySet())
 
-    private val _midnightTick = MutableStateFlow(com.example.core.NotificationRetention.startOfTodayMidnightMillis())
-    private var lastAutoPurgeAtMs: Long = 0L
-
-    private fun triggerThrottledAutoPurge(force: Boolean = false) {
-        val uid = currentUserId ?: return
-        val now = System.currentTimeMillis()
-        if (!force && now - lastAutoPurgeAtMs < 60_000L) return
-        lastAutoPurgeAtMs = now
-        val isAdmin = (userProfile.value as? UiState.Success)?.data?.isAdminOrAbove == true
-        viewModelScope.launch {
-            if (isAdmin) {
-                orgRepo.purgeExpiredNotificationsBeforeMidnightAdmin(now)
-            } else {
-                orgRepo.purgeExpiredOwnNotifications(uid, now)
-            }
-        }
-    }
+    // Ticks every 60s / on resume so 24-hour alert status updates live without deleting history
+    private val _retentionTick = MutableStateFlow(System.currentTimeMillis())
+    val retentionTick: StateFlow<Long> = _retentionTick.asStateFlow()
 
     fun refreshTimeAndAutoCleanup() {
-        val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
-        val dayChanged = todayMidnight != _midnightTick.value
-        _midnightTick.value = todayMidnight
-        triggerThrottledAutoPurge(force = dayChanged)
+        _retentionTick.value = System.currentTimeMillis()
     }
 
     init {
         viewModelScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(60_000L)
-                val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
-                if (todayMidnight != _midnightTick.value) {
-                    _midnightTick.value = todayMidnight
-                    triggerThrottledAutoPurge(force = true)
-                }
+                _retentionTick.value = System.currentTimeMillis()
             }
         }
-        if (currentUserId != null) {
-            viewModelScope.launch {
-                userProfile.collect { state ->
-                    val p = (state as? UiState.Success)?.data
-                    if (p != null) {
-                        triggerThrottledAutoPurge(force = true)
-                    }
-                }
-            }
-        }
+    }
+
+    private fun currentDismissedSet(): Set<String> {
+        val ctx = AppMediaContextHolder.get() ?: return emptySet()
+        return AppNotificationHelper.getDismissedIds(ctx, currentUserId ?: "guest")
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -190,10 +186,10 @@ class MainUserViewModel(
             combine(
                 orgRepo.observePublicBroadcastNotifications(),
                 _guestReadIds,
-                _midnightTick
+                AppNotificationHelper.dismissedVersion
             ) { list, readIds, _ ->
-                val now = System.currentTimeMillis()
-                list.filter { com.example.core.NotificationRetention.isActiveToday(it, now) }
+                val dismissed = currentDismissedSet()
+                list.filter { !dismissed.contains(it.id) }
                     .map { notif ->
                         if (readIds.contains(notif.id)) notif.copy(read = true) else notif
                     }
@@ -213,13 +209,10 @@ class MainUserViewModel(
                         combine(
                             orgRepo.observeNotifications(currentUserId),
                             orgRepo.observeBroadcastReadIds(currentUserId),
-                            _midnightTick
+                            AppNotificationHelper.dismissedVersion
                         ) { list, readIds, _ ->
-                            val now = System.currentTimeMillis()
-                            if (list.any { !com.example.core.NotificationRetention.isActiveToday(it, now) }) {
-                                triggerThrottledAutoPurge()
-                            }
-                            list.filter { com.example.core.NotificationRetention.isActiveToday(it, now) }
+                            val dismissed = currentDismissedSet()
+                            list.filter { !dismissed.contains(it.id) }
                                 .map { notif ->
                                     if (notif.targetUid == "all_members" && readIds.contains(notif.id)) {
                                         notif.copy(read = true)
@@ -485,6 +478,7 @@ class MainUserViewModel(
         bloodGroup: String,
         address: String,
         dateOfBirth: String = "",
+        onError: () -> Unit = {},
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -497,6 +491,7 @@ class MainUserViewModel(
                 onSuccess()
             }.onFailure {
                 _actionStatus.value = it.toBengaliErrorMessage()
+                onError()
             }
         }
     }
@@ -512,15 +507,39 @@ class MainUserViewModel(
     }
 
     fun deleteNotification(notification: AppNotification) {
-        if (currentUserId == null) return
-        viewModelScope.launch {
-            val res = orgRepo.deleteNotification(notification.id)
-            res.onSuccess {
-                _actionStatus.value = "বিজ্ঞপ্তি মুছে ফেলা হয়েছে।"
-            }.onFailure { err ->
-                _actionStatus.value = err.toBengaliErrorMessage()
+        AppMediaContextHolder.get()?.let { ctx ->
+            AppNotificationHelper.dismissNotifications(ctx, currentUserId ?: "guest", listOf(notification.id))
+        }
+        val uid = currentUserId
+        val isAdmin = (userProfile.value as? UiState.Success)?.data?.isAdminOrAbove == true
+        if (uid != null && (notification.targetUid == uid || isAdmin)) {
+            viewModelScope.launch {
+                runCatching { orgRepo.deleteNotification(notification.id) }
             }
         }
+        _actionStatus.value = "বিজ্ঞপ্তি তালিকা থেকে মুছে ফেলা হয়েছে।"
+    }
+
+    fun clearAllNotificationHistory() {
+        val currentList = notifications.value
+        if (currentList.isEmpty()) return
+        AppMediaContextHolder.get()?.let { ctx ->
+            AppNotificationHelper.dismissNotifications(
+                ctx,
+                currentUserId ?: "guest",
+                currentList.map { it.id }
+            )
+        }
+        val uid = currentUserId
+        val isAdmin = (userProfile.value as? UiState.Success)?.data?.isAdminOrAbove == true
+        if (uid != null) {
+            viewModelScope.launch {
+                currentList
+                    .filter { it.targetUid == uid || isAdmin }
+                    .forEach { n -> runCatching { orgRepo.deleteNotification(n.id) } }
+            }
+        }
+        _actionStatus.value = "সকল বিজ্ঞপ্তি তালিকা থেকে মুছে ফেলা হয়েছে।"
     }
 
     fun submitJoinApplication(

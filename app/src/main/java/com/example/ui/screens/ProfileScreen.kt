@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,6 +105,10 @@ import com.example.ui.components.EmbossedCard
 import com.example.ui.components.ImagePickerUploadField
 import com.example.ui.components.StatusPill
 
+import androidx.compose.material.icons.outlined.Groups
+import com.example.data.model.OrgMember
+import com.example.data.model.Volunteer
+
 @Composable
 fun ProfileScreen(
     isLoggedIn: Boolean,
@@ -116,7 +121,7 @@ fun ProfileScreen(
     onToggleNotifications: (Boolean) -> Unit,
     onOpenLogin: () -> Unit,
     onOpenRegister: () -> Unit,
-    onUpdateProfile: (String, String, String, String, String, String, () -> Unit) -> Unit,
+    onUpdateProfile: (String, String, String, String, String, String, () -> Unit, () -> Unit) -> Unit,
     onSubmitJoinApplication: (String, String, String, String, String, String, String, String, String, () -> Unit) -> Unit,
     onDeleteJoinApplication: (String) -> Unit = {},
     onOpenAdminPanel: () -> Unit,
@@ -124,6 +129,9 @@ fun ProfileScreen(
     onChangePassword: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "") },
     onSendPasswordReset: (String) -> Unit = {},
     onRetryProfile: () -> Unit = {},
+    myMemberRecord: OrgMember? = null,
+    myVolunteerRecord: Volunteer? = null,
+    onOpenOrgPortal: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -132,6 +140,7 @@ fun ProfileScreen(
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showIdCardDialog by remember { mutableStateOf(false) }
+    var showIssueDateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var joinAppToDelete by remember { mutableStateOf<JoinApplication?>(null) }
@@ -268,12 +277,28 @@ fun ProfileScreen(
                 ) {
                     item {
                         val apps = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
-                        val officialPos = profile.officialPosition
-                        val canAccessIdCard = profile.canAccessOfficialIdCard(apps)
+                        val officialPos = profile.officialPosition.ifBlank {
+                            myMemberRecord?.position?.ifBlank { "" }
+                                ?: myVolunteerRecord?.badgeLevel?.ifBlank { "" }
+                                ?: ""
+                        }
+                        val canAccessIdCard = profile.isOrganizationUser(apps, myMemberRecord != null, myVolunteerRecord != null)
                         val profileDob = remember(profile.uid, profile.dateOfBirth, showEditDialog, showIdCardDialog) {
-                            profile.dateOfBirth.ifBlank {
-                                IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                            IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                                .ifBlank { profile.dateOfBirth }
+                        }
+                        val defaultIssueDate = remember(profile.uid, profile.createdAt, myMemberRecord?.joiningDate, myVolunteerRecord?.joiningDate) {
+                            val fromRecord = myMemberRecord?.joiningDate?.trim().orEmpty()
+                                .ifBlank { myVolunteerRecord?.joiningDate?.trim().orEmpty() }
+                            if (fromRecord.isNotBlank()) fromRecord
+                            else {
+                                val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                                profile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
                             }
+                        }
+                        val profileIssueDate = remember(profile.uid, defaultIssueDate, showIssueDateDialog, showIdCardDialog) {
+                            IdCardSignatureStore.loadIssueDateOverride(context, profile.uid)
+                                .ifBlank { defaultIssueDate }
                         }
                         val coroutineScope = rememberCoroutineScope()
                         val avatarUploader = remember { com.example.data.media.ImageUploadService() }
@@ -296,11 +321,17 @@ fun ProfileScreen(
                                         processed.primaryUrl,
                                         profile.bloodGroup,
                                         profile.address,
-                                        profileDob
-                                    ) {
-                                        isUploadingAvatar = false
-                                        pendingAvatarUri = null
-                                    }
+                                        profileDob,
+                                        {
+                                            isUploadingAvatar = false
+                                            pendingAvatarUri = null
+                                            avatarError = errAvatarFailed
+                                        },
+                                        {
+                                            isUploadingAvatar = false
+                                            pendingAvatarUri = null
+                                        }
+                                    )
                                 }.onFailure { err ->
                                     isUploadingAvatar = false
                                     pendingAvatarUri = null
@@ -442,6 +473,29 @@ fun ProfileScreen(
                             val formattedDob = formatDateOfBirthWithDayYear(profileDob)
                             ProfileDetailRow(tr("ইমেইল", "Email"), profile.email)
                             ProfileDetailRow(tr("জন্ম তারিখ", "Date of Birth"), formattedDob.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
+                            if (canAccessIdCard) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable { showIssueDateDialog = true }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("profile_issue_date_row"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = tr("আইডি ইস্যু তারিখ", "ID Issue Date"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "$profileIssueDate  ✎",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = primary
+                                    )
+                                }
+                            }
                             ProfileDetailRow(tr("ফোন", "Phone"), profile.phone.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
                             ProfileDetailRow(tr("রক্তের গ্রুপ", "Blood Group"), profile.bloodGroup.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
                             ProfileDetailRow(tr("ঠিকানা", "Address"), profile.address.ifBlank { tr("যুক্ত করা হয়নি", "Not set") })
@@ -475,7 +529,7 @@ fun ProfileScreen(
                     item {
                         val apps = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
                         val hasPendingApp = apps.any { it.status == "pending" }
-                        val canAccessIdCard = profile.canAccessOfficialIdCard(apps)
+                        val canAccessIdCard = profile.isOrganizationUser(apps, myMemberRecord != null, myVolunteerRecord != null)
                         EmbossedCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -483,16 +537,16 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(tr("স্বেচ্ছাসেবক / সাংগঠনিক সদস্য আবেদন", "Volunteer / Member Application"), style = MaterialTheme.typography.titleSmall, color = onSurface)
+                                    Text(tr("সংগঠন সদস্য ও স্বেচ্ছাসেবক সুবিধা", "Organization Member & Volunteer System"), style = MaterialTheme.typography.titleSmall, color = onSurface)
                                     Text(
                                         when {
                                             canAccessIdCard -> tr(
-                                                "আপনার পদবী ও নতুন স্মার্ট অফিসিয়াল আইডি কার্ড সক্রিয় আছে।",
-                                                "Your designation and new Smart Official ID Card are active."
+                                                "আপনি সংগঠনের অনুমোদিত সদস্য। সদস্য পোর্টাল, ডিরেক্টরি, চাঁদার হিসাব ও স্মার্ট আইডি কার্ড সক্রিয় রয়েছে।",
+                                                "You are an approved organization member with Member Portal, Directory, Dues Ledger & Smart ID Card."
                                             )
                                             hasPendingApp -> tr(
-                                                "আপনার আবেদন অ্যাডমিন প্যানেলে যাচাইয়ের জন্য পাঠানো হয়েছে। অনুমোদনের পর স্মার্ট আইডি কার্ড পাবেন।",
-                                                "Your application is sent to Admin Panel for review. Smart ID card unlocks after approval."
+                                                "আপনার আবেদন অ্যাডমিন প্যানেলে যাচাইয়ের জন্য পাঠানো হয়েছে। অনুমোদনের পর সংগঠন সদস্য সিস্টেম ও স্মার্ট আইডি কার্ড পাবেন।",
+                                                "Your application is sent to Admin Panel for review. Organization portal & Smart ID unlock after approval."
                                             )
                                             apps.isNotEmpty() -> tr(
                                                 "সর্বশেষ আবেদনের অবস্থা: ${joinStatusLabel(apps.first().status)}। সাধারণ ব্যবহারকারীরা শুধু সেবা গ্রহণ করতে পারবেন।",
@@ -519,8 +573,36 @@ fun ProfileScreen(
                                     )
                                 }
                             }
+                            if (myVolunteerRecord != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                    color = primary.copy(alpha = 0.08f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "স্বেচ্ছাসেবী রেকর্ড: ${myVolunteerRecord.eventsParticipated}টি কার্যক্রম • ${myVolunteerRecord.totalHours} শ্রমঘণ্টা • ${myVolunteerRecord.badgeLevel}",
+                                            "Volunteer Impact: ${myVolunteerRecord.eventsParticipated} event(s) • ${myVolunteerRecord.totalHours} hrs • ${myVolunteerRecord.badgeLevel}"
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = primary,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(10.dp))
                             if (canAccessIdCard) {
+                                AnimatedOutlinedButton(
+                                    text = tr("সংগঠন সদস্য পোর্টাল ও ডিরেক্টরি খুলুন", "Open Org Member Portal & Directory"),
+                                    onClick = onOpenOrgPortal,
+                                    icon = Icons.Outlined.Groups,
+                                    filledTint = true,
+                                    accentColor = secondary,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    testTag = "profile_open_org_portal_btn"
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
                                 AnimatedOutlinedButton(
                                     text = tr("অফিসিয়াল স্মার্ট আইডি কার্ড দেখুন", "View Official Smart ID Card"),
                                     onClick = { showIdCardDialog = true },
@@ -680,9 +762,8 @@ fun ProfileScreen(
                 }
 
                 if (showEditDialog) {
-                    val savedDob = profile.dateOfBirth.ifBlank {
-                        IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
-                    }
+                    val savedDob = IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                        .ifBlank { profile.dateOfBirth }
                     EditProfileDialog(
                         profile = profile,
                         initialDateOfBirth = savedDob,
@@ -692,7 +773,7 @@ fun ProfileScreen(
                             if (dob.isNotBlank()) {
                                 IdCardSignatureStore.saveDateOfBirthOverride(context, profile.uid, dob)
                             }
-                            onUpdateProfile(name, phone, photo, bg, addr, dob) {
+                            onUpdateProfile(name, phone, photo, bg, addr, dob, {}) {
                                 showEditDialog = false
                             }
                         }
@@ -712,26 +793,65 @@ fun ProfileScreen(
                     )
                 }
 
+                if (showIssueDateDialog) {
+                    val defaultIssue = remember(profile.uid, profile.createdAt, myMemberRecord?.joiningDate, myVolunteerRecord?.joiningDate) {
+                        val fromRecord = myMemberRecord?.joiningDate?.trim().orEmpty()
+                            .ifBlank { myVolunteerRecord?.joiningDate?.trim().orEmpty() }
+                        if (fromRecord.isNotBlank()) fromRecord
+                        else {
+                            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                            profile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
+                        }
+                    }
+                    val currentIssue = IdCardSignatureStore.loadIssueDateOverride(context, profile.uid)
+                        .ifBlank { defaultIssue }
+                    com.example.ui.components.IssueDateOverrideDialog(
+                        currentIssueDate = currentIssue,
+                        defaultIssueDate = defaultIssue,
+                        onDismiss = { showIssueDateDialog = false },
+                        onSave = { newDate ->
+                            if (newDate.isBlank()) {
+                                IdCardSignatureStore.clearIssueDateOverride(context, profile.uid)
+                            } else {
+                                IdCardSignatureStore.saveIssueDateOverride(context, profile.uid, newDate)
+                            }
+                        }
+                    )
+                }
+
                 val appsForIdCheck = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
-                if (showIdCardDialog && profile.canAccessOfficialIdCard(appsForIdCheck)) {
+                val isOrgMemberForCard = profile.isOrganizationUser(appsForIdCheck, myMemberRecord != null, myVolunteerRecord != null)
+                if (showIdCardDialog && isOrgMemberForCard) {
                     val approvedApp = appsForIdCheck.firstOrNull { it.status == "approved" }
-                    val officialPos = profile.officialPosition
-                    val joinedDate = remember(profile.createdAt) {
-                        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
-                        profile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
+                    val officialPos = profile.officialPosition.ifBlank {
+                        myMemberRecord?.position?.ifBlank { "" }
+                            ?: myVolunteerRecord?.badgeLevel?.ifBlank { "" }
+                            ?: ""
                     }
-                    val effectiveDob = profile.dateOfBirth.ifBlank {
-                        IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                    val defaultJoinedDate = remember(profile.uid, profile.createdAt, myMemberRecord?.joiningDate, myVolunteerRecord?.joiningDate) {
+                        val fromRecord = myMemberRecord?.joiningDate?.trim().orEmpty()
+                            .ifBlank { myVolunteerRecord?.joiningDate?.trim().orEmpty() }
+                        if (fromRecord.isNotBlank()) fromRecord
+                        else {
+                            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                            profile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
+                        }
                     }
+                    val effectiveIssueDate = IdCardSignatureStore.loadIssueDateOverride(context, profile.uid)
+                        .ifBlank { defaultJoinedDate }
+                    val effectiveDob = IdCardSignatureStore.loadDateOfBirthOverride(context, profile.uid)
+                        .ifBlank { profile.dateOfBirth.ifBlank { myMemberRecord?.dateOfBirth.orEmpty() } }
+                    val effectiveAddress = IdCardSignatureStore.loadAddressOverride(context, profile.uid)
+                        .ifBlank { profile.address.ifBlank { myMemberRecord?.address.orEmpty().ifBlank { approvedApp?.address.orEmpty() } } }
                     val cardType = when {
                         profile.isAdminOrAbove -> tr("অ্যাডমিন আইডি", "Admin ID")
-                        approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
+                        myVolunteerRecord != null || approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
                         else -> tr("সাংগঠনিক সদস্য আইডি", "Org Member ID")
                     }
                     DigitalIdCardDialog(
                         name = profile.name,
                         roleOrPosition = officialPos.ifBlank {
-                            if (approvedApp?.applyType == "volunteer") tr("সক্রিয় স্বেচ্ছাসেবক", "Active Volunteer")
+                            if (myVolunteerRecord != null || approvedApp?.applyType == "volunteer") tr("সক্রিয় স্বেচ্ছাসেবক", "Active Volunteer")
                             else tr("কার্যকরী সদস্য", "Active Member")
                         },
                         bloodGroup = profile.bloodGroup,
@@ -739,11 +859,12 @@ fun ProfileScreen(
                         memberCode = profile.uid,
                         photoUrl = profile.photoURL,
                         statusLabel = if (profile.status == "active") tr("সক্রিয়", "Active") else tr("নিষ্ক্রিয়", "Inactive"),
-                        extraLine = approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
+                        extraLine = myVolunteerRecord?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }
+                            ?: approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
                         email = profile.email,
                         dateOfBirth = effectiveDob,
-                        address = profile.address.ifBlank { approvedApp?.address.orEmpty() },
-                        joiningDate = joinedDate,
+                        address = effectiveAddress,
+                        joiningDate = effectiveIssueDate,
                         cardTypeLabel = cardType,
                         orgName = orgConfig.name,
                         orgTagline = orgConfig.tagline,
@@ -1089,7 +1210,7 @@ private fun EditProfileDialog(
                 ImagePickerUploadField(
                     label = tr("প্রোফাইল ছবি", "Profile Photo"),
                     imageUrl = photo,
-                    onImageUrlChange = { photo = it },
+                    onImageUrlChange = { photo = it; validationError = null },
                     orgConfig = orgConfig,
                     onPendingLocalSelectionChange = { hasPendingUpload = it }
                 )

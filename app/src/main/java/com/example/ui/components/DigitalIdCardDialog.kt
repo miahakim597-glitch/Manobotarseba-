@@ -81,6 +81,7 @@ fun TwoSidedDigitalIdCardDialog(
     var showSignaturePad by remember { mutableStateOf(false) }
     var showAddressEditor by remember { mutableStateOf(false) }
     var showDobEditor by remember { mutableStateOf(false) }
+    var showIssueDateEditor by remember { mutableStateOf(false) }
     var showZoomQr by remember { mutableStateOf(false) }
     var showFullHdPreview by remember { mutableStateOf(false) }
     var fullHdCardPair by remember { mutableStateOf<Pair<Bitmap, Bitmap>?>(null) }
@@ -91,23 +92,28 @@ fun TwoSidedDigitalIdCardDialog(
     }
     var addressOverride by remember(cardData.memberCode, cardData.address) {
         mutableStateOf(
-            cardData.address.ifBlank {
-                IdCardSignatureStore.loadAddressOverride(context, cardData.memberCode)
-            }
+            IdCardSignatureStore.loadAddressOverride(context, cardData.memberCode)
+                .ifBlank { cardData.address }
         )
     }
     var dobOverride by remember(cardData.memberCode, cardData.dateOfBirth) {
         mutableStateOf(
-            cardData.dateOfBirth.ifBlank {
-                IdCardSignatureStore.loadDateOfBirthOverride(context, cardData.memberCode)
-            }
+            IdCardSignatureStore.loadDateOfBirthOverride(context, cardData.memberCode)
+                .ifBlank { cardData.dateOfBirth }
+        )
+    }
+    var issueDateOverride by remember(cardData.memberCode, cardData.joiningDate) {
+        mutableStateOf(
+            IdCardSignatureStore.loadIssueDateOverride(context, cardData.memberCode)
+                .ifBlank { cardData.joiningDate }
         )
     }
 
-    val effectiveData = remember(cardData, addressOverride, dobOverride) {
+    val effectiveData = remember(cardData, addressOverride, dobOverride, issueDateOverride) {
         cardData.copy(
             address = addressOverride.ifBlank { cardData.address },
-            dateOfBirth = dobOverride.ifBlank { cardData.dateOfBirth }
+            dateOfBirth = dobOverride.ifBlank { cardData.dateOfBirth },
+            joiningDate = issueDateOverride.ifBlank { cardData.joiningDate }
         )
     }
 
@@ -221,7 +227,8 @@ fun TwoSidedDigitalIdCardDialog(
                                 data = effectiveData,
                                 qrImageBitmap = qrBitmap,
                                 onQrClick = { showZoomQr = true },
-                                onEditDateOfBirth = { showDobEditor = true }
+                                onEditDateOfBirth = { showDobEditor = true },
+                                onEditIssueDate = { showIssueDateEditor = true }
                             )
                         } else {
                             Box(
@@ -231,7 +238,8 @@ fun TwoSidedDigitalIdCardDialog(
                                     data = effectiveData,
                                     signatureBitmap = signatureBitmap,
                                     onEditSignature = { showSignaturePad = true },
-                                    onEditAddress = { showAddressEditor = true }
+                                    onEditAddress = { showAddressEditor = true },
+                                    onEditIssueDate = { showIssueDateEditor = true }
                                 )
                             }
                         }
@@ -257,7 +265,8 @@ fun TwoSidedDigitalIdCardDialog(
                         data = effectiveData,
                         qrImageBitmap = qrBitmap,
                         onQrClick = { showZoomQr = true },
-                        onEditDateOfBirth = { showDobEditor = true }
+                        onEditDateOfBirth = { showDobEditor = true },
+                        onEditIssueDate = { showIssueDateEditor = true }
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -269,7 +278,48 @@ fun TwoSidedDigitalIdCardDialog(
                         data = effectiveData,
                         signatureBitmap = signatureBitmap,
                         onEditSignature = { showSignaturePad = true },
-                        onEditAddress = { showAddressEditor = true }
+                        onEditAddress = { showAddressEditor = true },
+                        onEditIssueDate = { showIssueDateEditor = true }
+                    )
+                }
+
+                // Mobile Quick-Edit Controls (Issue Date, DOB, Address)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showIssueDateEditor = true },
+                        label = {
+                            Text(
+                                text = tr("ইস্যু তারিখ", "Issue Date"),
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.weight(1f).testTag("edit_id_issue_date_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { showDobEditor = true },
+                        label = {
+                            Text(
+                                text = tr("জন্ম তারিখ", "Birth Date"),
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.weight(1f).testTag("edit_id_dob_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { showAddressEditor = true },
+                        label = {
+                            Text(
+                                text = tr("ঠিকানা", "Address"),
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.weight(1f).testTag("edit_id_address_btn")
                     )
                 }
 
@@ -561,6 +611,23 @@ fun TwoSidedDigitalIdCardDialog(
             onSave = { newDob ->
                 IdCardSignatureStore.saveDateOfBirthOverride(context, effectiveData.memberCode, newDob)
                 dobOverride = newDob
+            }
+        )
+    }
+
+    if (showIssueDateEditor) {
+        IssueDateOverrideDialog(
+            currentIssueDate = effectiveData.joiningDate,
+            defaultIssueDate = cardData.joiningDate,
+            onDismiss = { showIssueDateEditor = false },
+            onSave = { newIssueDate ->
+                if (newIssueDate.isBlank()) {
+                    IdCardSignatureStore.clearIssueDateOverride(context, effectiveData.memberCode)
+                    issueDateOverride = cardData.joiningDate
+                } else {
+                    IdCardSignatureStore.saveIssueDateOverride(context, effectiveData.memberCode, newIssueDate)
+                    issueDateOverride = newIssueDate
+                }
             }
         )
     }

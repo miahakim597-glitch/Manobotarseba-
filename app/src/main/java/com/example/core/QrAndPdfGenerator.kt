@@ -45,25 +45,35 @@ data class IdCardExportResult(
 object QrAndPdfGenerator {
 
     fun generateQrBitmap(content: String, sizePx: Int = 768): Bitmap? {
+        val safeContent = content.trim().ifBlank { "MS-CUMILLA-ID" }
         return runCatching {
             val hints = mapOf(
                 EncodeHintType.CHARACTER_SET to "UTF-8",
-                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
-                EncodeHintType.MARGIN to 1
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                EncodeHintType.MARGIN to 2
             )
-            val bitMatrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-            val width = bitMatrix.width
-            val height = bitMatrix.height
-            val pixels = IntArray(width * height)
-            val darkInk = Color.parseColor("#0F172A")
-            for (y in 0 until height) {
-                val offset = y * width
-                for (x in 0 until width) {
-                    pixels[offset + x] = if (bitMatrix[x, y]) darkInk else Color.WHITE
+            val matrix = QRCodeWriter().encode(safeContent, BarcodeFormat.QR_CODE, 0, 0, hints)
+            val modulesW = matrix.width.coerceAtLeast(1)
+            val modulesH = matrix.height.coerceAtLeast(1)
+            val scale = (sizePx / maxOf(modulesW, modulesH)).coerceAtLeast(1)
+            val outW = modulesW * scale
+            val outH = modulesH * scale
+            val pixels = IntArray(outW * outH)
+            for (my in 0 until modulesH) {
+                val baseY = my * scale
+                for (mx in 0 until modulesW) {
+                    val color = if (matrix[mx, my]) Color.BLACK else Color.WHITE
+                    val baseX = mx * scale
+                    for (sy in 0 until scale) {
+                        val rowOffset = (baseY + sy) * outW + baseX
+                        for (sx in 0 until scale) {
+                            pixels[rowOffset + sx] = color
+                        }
+                    }
                 }
             }
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
-                setPixels(pixels, 0, width, 0, 0, width, height)
+            Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixels, 0, outW, 0, 0, outW, outH)
             }
         }.getOrNull()
     }
@@ -93,7 +103,11 @@ object QrAndPdfGenerator {
                         readTimeout = 6000
                         instanceFollowRedirects = true
                     }
-                    conn.inputStream.use { input -> BitmapFactory.decodeStream(input) }
+                    try {
+                        conn.inputStream.use { input -> BitmapFactory.decodeStream(input) }
+                    } finally {
+                        conn.disconnect()
+                    }
                 }
             }
             val decoded = raw ?: return@runCatching null
@@ -105,7 +119,7 @@ object QrAndPdfGenerator {
                     (decoded.width * scale).toInt().coerceAtLeast(1),
                     (decoded.height * scale).toInt().coerceAtLeast(1),
                     true
-                )
+                ).also { if (it !== decoded) decoded.recycle() }
             } else {
                 decoded
             }
@@ -954,10 +968,10 @@ object QrAndPdfGenerator {
             )
         }
 
-        // Section 3: Full-Width Crisp 1D Vertical Barcode drawn as pure vector rectangles + Centered Micro Footer
+        // Section 3: Full-Width Crisp 1D Vertical Barcode (CODE_128) drawn as pure vector rectangles + Centered Micro Footer
         val barcodeArea = RectF(inner.left + padX, barcodeTop, inner.right - padX, inner.bottom - 54f)
         canvas.drawRect(barcodeArea, Paint().apply { color = Color.WHITE })
-        IdCardArtworkRenderer.drawLinearBarcode(canvas, data.qrPayload, barcodeArea)
+        IdCardArtworkRenderer.drawLinearBarcode(canvas, data.barcodePayload, barcodeArea)
 
         canvas.drawText(
             "${data.appTitle} • ${data.orgName} • মানবতার সেবায় নিয়োজিত • স্বেচ্ছাসেবী সংগঠন",
@@ -988,37 +1002,39 @@ object QrAndPdfGenerator {
 
     private fun drawVectorQrCode(canvas: Canvas, content: String, bounds: RectF) {
         canvas.drawRect(bounds, Paint().apply { color = Color.WHITE; style = Paint.Style.FILL })
+        val safeContent = content.trim().ifBlank { "MS-CUMILLA-ID" }
+        val hints = mapOf(
+            EncodeHintType.CHARACTER_SET to "UTF-8",
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+            EncodeHintType.MARGIN to 2
+        )
         val matrix = runCatching {
-            val hints = mapOf(
-                EncodeHintType.CHARACTER_SET to "UTF-8",
-                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
-                EncodeHintType.MARGIN to 0
-            )
-            QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, hints)
-        }.getOrNull() ?: return
+            QRCodeWriter().encode(safeContent, BarcodeFormat.QR_CODE, 0, 0, hints)
+        }.getOrElse {
+            runCatching {
+                QRCodeWriter().encode("MS-CUMILLA-ID", BarcodeFormat.QR_CODE, 0, 0, hints)
+            }.getOrNull() ?: return
+        }
         val w = matrix.width.coerceAtLeast(1)
         val h = matrix.height.coerceAtLeast(1)
-        val pad = minOf(bounds.width(), bounds.height()) * 0.025f
-        val innerW = bounds.width() - pad * 2f
-        val innerH = bounds.height() - pad * 2f
-        val cellW = innerW / w
-        val cellH = innerH / h
+        val cellW = bounds.width() / w
+        val cellH = bounds.height() / h
         val bleedY = cellH * 0.015f
         val inkPaint = Paint().apply {
-            color = Color.parseColor("#0F172A")
+            color = Color.BLACK
             style = Paint.Style.FILL
             isAntiAlias = false
         }
         for (y in 0 until h) {
-            val top = bounds.top + pad + y * cellH
-            val bottom = bounds.top + pad + (y + 1) * cellH + if (y < h - 1) bleedY else 0f
+            val top = bounds.top + y * cellH
+            val bottom = bounds.top + (y + 1) * cellH + if (y < h - 1) bleedY else 0f
             var x = 0
             while (x < w) {
                 if (matrix[x, y]) {
                     val startX = x
                     while (x < w && matrix[x, y]) x++
-                    val left = bounds.left + pad + startX * cellW
-                    val right = bounds.left + pad + x * cellW
+                    val left = bounds.left + startX * cellW
+                    val right = bounds.left + x * cellW
                     canvas.drawRect(left, top, right, bottom, inkPaint)
                 } else {
                     x++
@@ -1082,7 +1098,9 @@ object QrAndPdfGenerator {
             putExtra(Intent.EXTRA_SUBJECT, "জরুরি রক্তের প্রয়োজন (${req.bloodGroup})")
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(intent, "রক্তের অনুরোধ শেয়ার করুন"))
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "রক্তের অনুরোধ শেয়ার করুন"))
+        }
     }
 
     private fun saveAndSharePdf(
@@ -1107,7 +1125,15 @@ object QrAndPdfGenerator {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        }.onFailure {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching { context.startActivity(viewIntent) }
+        }
     }
 
     private fun titlePaint(colorHex: String = "#0F9D58", size: Float = 20f) = Paint().apply {

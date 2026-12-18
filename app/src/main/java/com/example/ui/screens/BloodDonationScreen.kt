@@ -753,6 +753,12 @@ fun BloodDonorFormDialog(
     var lastDate by remember { mutableStateOf(initialDonor?.lastDonation.orEmpty()) }
     var availability by remember { mutableStateOf(initialDonor?.availability ?: "available") }
 
+    var hasPendingPhoto by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val errRequired = tr("নাম এবং ফোন নম্বর অবশ্যই লিখুন।", "Please enter donor name and phone number.")
+    val errPhotoProcessing = tr("ছবি প্রস্তুত হচ্ছে, কয়েক সেকেন্ড অপেক্ষা করুন।", "Photo is still processing, please wait.")
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -767,7 +773,7 @@ fun BloodDonorFormDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; validationError = null }, label = { Text("নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ExposedDropdownMenuBox(expanded = groupExpanded, onExpandedChange = { groupExpanded = !groupExpanded }) {
                     OutlinedTextField(
                         value = group,
@@ -783,7 +789,7 @@ fun BloodDonorFormDialog(
                         }
                     }
                 }
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("ফোন নম্বর *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = phone, onValueChange = { phone = it; validationError = null }, label = { Text("ফোন নম্বর *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = countStr, onValueChange = { countStr = it }, label = { Text("মোট রক্তদানের সংখ্যা") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = lastDate,
@@ -804,17 +810,26 @@ fun BloodDonorFormDialog(
                 ImagePickerUploadField(
                     label = "রক্তদাতার ছবি (ঐচ্ছিক)",
                     imageUrl = photo,
-                    onImageUrlChange = { photo = it },
-                    orgConfig = orgConfig
+                    onImageUrlChange = { photo = it; validationError = null },
+                    orgConfig = orgConfig,
+                    onPendingLocalSelectionChange = { hasPendingPhoto = it }
                 )
+                if (!validationError.isNullOrBlank()) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (name.isNotBlank() && phone.isNotBlank()) {
-                    onSubmit(name, photo, group, phone, countStr.toLongOrNull() ?: 0L, lastDate, availability)
+            TextButton(
+                enabled = !hasPendingPhoto,
+                onClick = {
+                    when {
+                        hasPendingPhoto -> validationError = errPhotoProcessing
+                        name.isBlank() || phone.isBlank() -> validationError = errRequired
+                        else -> onSubmit(name, photo, group, phone, countStr.toLongOrNull() ?: 0L, lastDate, availability)
+                    }
                 }
-            }) { Text(tr("সংরক্ষণ করুন", "Save"), color = MaterialTheme.colorScheme.primary) }
+            ) { Text(tr("সংরক্ষণ করুন", "Save"), color = MaterialTheme.colorScheme.primary) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(tr("বাতিল", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant) }

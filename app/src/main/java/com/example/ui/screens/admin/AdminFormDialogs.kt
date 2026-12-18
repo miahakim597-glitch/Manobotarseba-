@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,7 +115,21 @@ fun MemberFormDialog(
                         }
                     }
                 }
-                OutlinedTextField(value = joiningDate, onValueChange = { joiningDate = it }, label = { Text("যোগদানের তারিখ") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val todayIso = remember {
+                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date())
+                }
+                OutlinedTextField(
+                    value = joiningDate,
+                    onValueChange = { joiningDate = it },
+                    label = { Text("যোগদানের / ইস্যু তারিখ (yyyy-MM-dd)") },
+                    trailingIcon = {
+                        IconButton(onClick = { joiningDate = todayIso }) {
+                            Icon(Icons.Outlined.Today, contentDescription = "আজকের তারিখ")
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("ঠিকানা") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = status == "active", onClick = { status = "active" }, label = { Text("সক্রিয়") })
@@ -188,7 +203,21 @@ fun VolunteerFormDialog(
                         }
                     }
                 }
-                OutlinedTextField(value = joiningDate, onValueChange = { joiningDate = it }, label = { Text("যোগদানের তারিখ") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val todayIsoVol = remember {
+                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date())
+                }
+                OutlinedTextField(
+                    value = joiningDate,
+                    onValueChange = { joiningDate = it },
+                    label = { Text("যোগদানের / ইস্যু তারিখ (yyyy-MM-dd)") },
+                    trailingIcon = {
+                        IconButton(onClick = { joiningDate = todayIsoVol }) {
+                            Icon(Icons.Outlined.Today, contentDescription = "আজকের তারিখ")
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("ঠিকানা") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = status == "active", onClick = { status = "active" }, label = { Text("সক্রিয়") })

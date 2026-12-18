@@ -77,6 +77,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.AppNotificationHelper
+import com.example.core.NotificationRetention
 import com.example.core.UiState
 import com.example.core.tr
 import com.example.data.model.UserProfile
@@ -91,6 +92,7 @@ import com.example.ui.screens.JoinApplicationDialog
 import com.example.ui.screens.MessagingHubScreen
 import com.example.ui.screens.NoticesScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.OrgMemberHubScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ServicesAndBloodScreen
 import com.example.ui.screens.SplashScreen
@@ -109,6 +111,7 @@ object AppRoutes {
     const val ROUTE_NOTIFICATIONS = "notifications"
     const val ROUTE_MESSAGES = "messages"
     const val ROUTE_HELPLINES = "helplines"
+    const val ROUTE_ORG_PORTAL = "org_portal"
     const val ROUTE_ADMIN = "admin"
     const val ROUTE_AUTH_LOGIN = "auth_login"
     const val ROUTE_AUTH_REGISTER = "auth_register"
@@ -207,6 +210,8 @@ private fun MainAppShell(
     val memberDirectoryState by userVm.memberDirectory.collectAsStateWithLifecycle()
     val myContributionsState by userVm.myContributions.collectAsStateWithLifecycle()
     val myJoinApplicationsState by userVm.myJoinApplications.collectAsStateWithLifecycle()
+    val myMemberRecordsState by userVm.myMemberRecords.collectAsStateWithLifecycle()
+    val myVolunteerRecords by userVm.myVolunteerRecords.collectAsStateWithLifecycle()
     val conversationsState by userVm.conversations.collectAsStateWithLifecycle()
     val activeConversationId by userVm.activeConversationId.collectAsStateWithLifecycle()
     val activeMessagesState by userVm.activeMessages.collectAsStateWithLifecycle()
@@ -246,6 +251,7 @@ private fun MainAppShell(
     }
 
     val notifications by userVm.notifications.collectAsStateWithLifecycle()
+    val retentionTick by userVm.retentionTick.collectAsStateWithLifecycle()
     val actionStatus by userVm.actionStatus.collectAsStateWithLifecycle()
 
     var initialSyncDone by remember(vmKey) { mutableStateOf(false) }
@@ -253,7 +259,7 @@ private fun MainAppShell(
         kotlinx.coroutines.delay(1500L)
         initialSyncDone = true
     }
-    LaunchedEffect(notifications, notificationsEnabled, hasSystemPermission, initialSyncDone) {
+    LaunchedEffect(notifications, notificationsEnabled, hasSystemPermission, initialSyncDone, retentionTick) {
         AppNotificationHelper.syncDayAndClearTrayIfMidnightPassed(context)
         if (!initialSyncDone) {
             if (notifications.isNotEmpty()) {
@@ -263,7 +269,11 @@ private fun MainAppShell(
         }
         if (notificationsEnabled && hasSystemPermission) {
             notifications
-                .filter { !it.read && !AppNotificationHelper.isAlreadyDelivered(context, it.id) }
+                .filter {
+                    NotificationRetention.isWithin24Hours(it, retentionTick) &&
+                        !it.read &&
+                        !AppNotificationHelper.isAlreadyDelivered(context, it.id)
+                }
                 .take(3)
                 .forEach { notif ->
                     AppNotificationHelper.showSystemNotification(
@@ -325,6 +335,10 @@ private fun MainAppShell(
 
     val isLoggedIn = currentUserId != null
     val profile = (userProfileState as? UiState.Success)?.data
+    val myJoinApps = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty()
+    val myMemberRecord = (myMemberRecordsState as? UiState.Success)?.data?.firstOrNull()
+    val myVolunteerRecord = myVolunteerRecords.firstOrNull()
+    val isOrgUser = profile?.isOrganizationUser(myJoinApps, myMemberRecord != null, myVolunteerRecord != null) == true
 
     if (isLoggedIn && profile != null && profile.status == "inactive") {
         Column(
@@ -362,7 +376,7 @@ private fun MainAppShell(
         }
     }
 
-    val unreadCount = notifications.count { !it.read }
+    val unreadCount = notifications.count { NotificationRetention.isWithin24Hours(it, retentionTick) && !it.read }
     val showMainChrome = currentRoute in MAIN_TABS.map { it.route }
 
     fun navigateToTab(route: String) {
@@ -527,8 +541,20 @@ private fun MainAppShell(
                                             navController.navigate(AppRoutes.ROUTE_ADMIN)
                                         }
                                     },
-                                    myJoinApplications = (myJoinApplicationsState as? UiState.Success)?.data.orEmpty(),
-                                    orgConfig = orgConfig
+                                    myJoinApplications = myJoinApps,
+                                    orgConfig = orgConfig,
+                                    isOrgUser = isOrgUser,
+                                    myMemberRecord = myMemberRecord,
+                                    myVolunteerRecord = myVolunteerRecord,
+                                    onOpenOrgPortal = {
+                                        if (isLoggedIn && isOrgUser) {
+                                            navController.navigate(AppRoutes.ROUTE_ORG_PORTAL)
+                                        } else if (isLoggedIn) {
+                                            showHomeJoinDialog = true
+                                        } else {
+                                            openAuth(false)
+                                        }
+                                    }
                                 )
                             }
 
@@ -536,6 +562,7 @@ private fun MainAppShell(
                                 ServicesAndBloodScreen(
                                     initialSubTab = servicesInitialSubTab,
                                     isLoggedIn = isLoggedIn,
+                                    isOrgUser = isOrgUser,
                                     userProfile = profile,
                                     orgConfig = orgConfig,
                                     servicesState = servicesState,
@@ -592,7 +619,9 @@ private fun MainAppShell(
                                     onToggleNotifications = ::toggleNotifications,
                                     onOpenLogin = { openAuth(false) },
                                     onOpenRegister = { openAuth(true) },
-                                    onUpdateProfile = userVm::updateOwnProfile,
+                                    onUpdateProfile = { name, phone, photo, bg, addr, dob, onErr, onDone ->
+                                        userVm.updateOwnProfile(name, phone, photo, bg, addr, dob, onError = onErr, onSuccess = onDone)
+                                    },
                                     onSubmitJoinApplication = userVm::submitJoinApplication,
                                     onDeleteJoinApplication = userVm::deleteMyJoinApplication,
                                     onOpenAdminPanel = {
@@ -604,11 +633,55 @@ private fun MainAppShell(
                                     onChangePassword = authViewModel::changePassword,
                                     onSendPasswordReset = authViewModel::sendPasswordReset,
                                     onRetryProfile = userVm::retryProfileSync,
+                                    myMemberRecord = myMemberRecord,
+                                    myVolunteerRecord = myVolunteerRecord,
+                                    onOpenOrgPortal = {
+                                        if (isLoggedIn && isOrgUser) {
+                                            navController.navigate(AppRoutes.ROUTE_ORG_PORTAL)
+                                        }
+                                    },
                                     onSignOut = {
                                         onSignOut()
                                         navigateToTab(AppRoutes.ROUTE_HOME)
                                     }
                                 )
+                            }
+
+                            composable(AppRoutes.ROUTE_ORG_PORTAL) {
+                                if (profile != null && isOrgUser) {
+                                    OrgMemberHubScreen(
+                                        profile = profile,
+                                        orgConfig = orgConfig,
+                                        memberDirectoryState = memberDirectoryState,
+                                        myContributionsState = myContributionsState,
+                                        myJoinApplications = myJoinApps,
+                                        myMemberRecord = myMemberRecord,
+                                        myVolunteerRecord = myVolunteerRecord,
+                                        onStartChatWith = { entry ->
+                                            userVm.startChatWith(entry) {
+                                                navController.navigate(AppRoutes.ROUTE_MESSAGES)
+                                            }
+                                        },
+                                        onOpenServices = {
+                                            servicesInitialSubTab = 0
+                                            navigateToTab(AppRoutes.ROUTE_SERVICES)
+                                        },
+                                        onOpenBloodDonation = {
+                                            servicesInitialSubTab = 1
+                                            navigateToTab(AppRoutes.ROUTE_SERVICES)
+                                        },
+                                        onOpenActivities = { navigateToTab(AppRoutes.ROUTE_ACTIVITIES) },
+                                        onOpenNotices = { navigateToTab(AppRoutes.ROUTE_NOTICES) },
+                                        onOpenAdminPanel = {
+                                            if (profile.isAdminOrAbove) {
+                                                navController.navigate(AppRoutes.ROUTE_ADMIN)
+                                            }
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                } else {
+                                    LaunchedEffect(Unit) { navController.popBackStack() }
+                                }
                             }
 
                             composable(AppRoutes.ROUTE_AUTH_LOGIN) {
@@ -642,11 +715,13 @@ private fun MainAppShell(
                                     notifications = notifications,
                                     notificationsEnabled = notificationsEnabled,
                                     hasSystemPermission = hasSystemPermission,
+                                    retentionTickMillis = retentionTick,
                                     onToggleNotifications = ::toggleNotifications,
                                     onOpenSystemSettings = ::openSystemNotificationSettings,
                                     onMarkRead = userVm::markNotificationRead,
-                                    canDelete = { notif -> profile?.isAdminOrAbove == true || (currentUserId != null && notif.targetUid == currentUserId) },
+                                    canDelete = { true },
                                     onDeleteNotification = userVm::deleteNotification,
+                                    onClearAllHistory = userVm::clearAllNotificationHistory,
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -845,6 +920,7 @@ private fun AdminRouteHost(
         onUpdateUserRole = { uid, role, perms, st, pos ->
             adminVm.updateUserRoleAndPermissions(uid, role, perms, st, pos)
         },
+        onCreateOrgUser = adminVm::createOrganizationUser,
         onSaveOrgConfig = { cfg -> adminVm.saveOrgConfig(cfg) },
         onBack = onBack
     )

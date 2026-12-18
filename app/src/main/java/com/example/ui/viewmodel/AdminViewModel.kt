@@ -107,51 +107,11 @@ class AdminViewModel(
             { orgRepo.observeAllNotificationsForAdmin() }
         )
 
-    private var lastAdminAutoPurgeAtMs: Long = 0L
-    private var lastCheckedMidnightMs: Long = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
+    // Auto-delete removed so Admin & User notification history remains preserved.
+    // Alerts automatically leave the active 24h tray/badge window; Admin can still manually purge/clear below.
+    fun refreshNotificationsAutoPurge() = Unit
 
-    private fun purgeExpiredSilent(force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - lastAdminAutoPurgeAtMs < 45_000L) return
-        lastAdminAutoPurgeAtMs = now
-        viewModelScope.launch {
-            orgRepo.purgeExpiredNotificationsBeforeMidnightAdmin(now)
-        }
-    }
-
-    fun refreshNotificationsAutoPurge() {
-        val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
-        val dayChanged = todayMidnight != lastCheckedMidnightMs
-        lastCheckedMidnightMs = todayMidnight
-        purgeExpiredSilent(force = dayChanged)
-    }
-
-    fun autoPurgeIfExpired(list: List<com.example.data.model.AppNotification>) {
-        val now = System.currentTimeMillis()
-        if (list.any { !com.example.core.NotificationRetention.isActiveToday(it, now) }) {
-            purgeExpiredSilent(force = false)
-        }
-    }
-
-    init {
-        viewModelScope.launch {
-            profileFlow.collect { profile ->
-                if (profile != null && profile.isAdminOrAbove) {
-                    purgeExpiredSilent(force = true)
-                }
-            }
-        }
-        viewModelScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(60_000L)
-                val todayMidnight = com.example.core.NotificationRetention.startOfTodayMidnightMillis()
-                if (todayMidnight != lastCheckedMidnightMs) {
-                    lastCheckedMidnightMs = todayMidnight
-                    purgeExpiredSilent(force = true)
-                }
-            }
-        }
-    }
+    fun autoPurgeIfExpired(list: List<com.example.data.model.AppNotification>) = Unit
 
     val financialSummary: StateFlow<FinancialSummary> = combine(
         allContributions,
@@ -230,6 +190,54 @@ class AdminViewModel(
         onDone: () -> Unit = {}
     ) = launchAdminAction("ব্যবহারকারীর ভূমিকা ও অনুমতি হালনাগাদ হয়েছে।", onDone) {
         adminRepo.updateUserRoleAndPermissions(targetUid, role, permissions, status, position)
+    }
+
+    fun createOrganizationUser(
+        name: String,
+        email: String,
+        password: String,
+        phone: String,
+        bloodGroup: String,
+        address: String,
+        dateOfBirth: String,
+        orgType: String,
+        position: String,
+        joiningDate: String,
+        skills: String,
+        availability: String,
+        status: String,
+        permissions: List<String>,
+        photoURL: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = adminRepo.createOrganizationUserDirect(
+                name = name,
+                email = email,
+                password = password,
+                phone = phone,
+                bloodGroup = bloodGroup,
+                address = address,
+                dateOfBirth = dateOfBirth,
+                orgType = orgType,
+                position = position,
+                joiningDate = joiningDate,
+                skills = skills,
+                availability = availability,
+                status = status,
+                permissions = permissions,
+                photoURL = photoURL
+            )
+            res.onSuccess {
+                val msg = "নতুন সংগঠন ইউজার '${name.trim()}' সফলভাবে তৈরি হয়েছে।"
+                _feedback.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                val msg = err.toBengaliErrorMessage()
+                _feedback.value = msg
+                onResult(false, msg)
+            }
+        }
     }
 
     fun saveServiceCategory(

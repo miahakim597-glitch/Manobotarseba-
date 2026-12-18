@@ -25,6 +25,11 @@ object AppNotificationHelper {
     private const val KEY_ENABLED = "notifications_enabled"
     private const val KEY_PROMPTED = "notification_permission_prompted"
     private const val KEY_DELIVERED_IDS = "delivered_notification_ids"
+    private const val KEY_DISMISSED_PREFIX = "dismissed_notification_ids_"
+    private const val KEY_LAST_TRAY_RESET_MS = "last_tray_reset_ms"
+
+    private val _dismissedVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val dismissedVersion: kotlinx.coroutines.flow.StateFlow<Long> = _dismissedVersion
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -91,9 +96,27 @@ object AppNotificationHelper {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existing = prefs.getStringSet(KEY_DELIVERED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
         existing.addAll(notificationIds)
-        // Keep bounded history to prevent SharedPreferences bloat
-        val bounded = if (existing.size > 200) existing.toList().takeLast(200).toSet() else existing
+        val bounded = if (existing.size > 300) existing.toList().takeLast(300).toSet() else existing
         prefs.edit().putStringSet(KEY_DELIVERED_IDS, bounded).apply()
+    }
+
+    fun getDismissedIds(context: Context, userKey: String): Set<String> {
+        val key = KEY_DISMISSED_PREFIX + userKey.ifBlank { "guest" }
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(key, emptySet())
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun dismissNotifications(context: Context, userKey: String, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val key = KEY_DISMISSED_PREFIX + userKey.ifBlank { "guest" }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        existing.addAll(ids)
+        val bounded = if (existing.size > 500) existing.toList().takeLast(500).toSet() else existing
+        prefs.edit().putStringSet(key, bounded).apply()
+        _dismissedVersion.value = System.currentTimeMillis()
     }
 
     @SuppressLint("MissingPermission")
@@ -139,21 +162,27 @@ object AppNotificationHelper {
     }
 
     fun syncDayAndClearTrayIfMidnightPassed(context: Context) {
-        val todayKey = NotificationRetention.currentDayKey()
+        val now = System.currentTimeMillis()
+        val todayKey = NotificationRetention.currentDayKey(now)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastDay = prefs.getString("last_active_notif_day", "").orEmpty()
-        if (lastDay != todayKey) {
+        val lastResetMs = prefs.getLong(KEY_LAST_TRAY_RESET_MS, 0L)
+        val over24Hours = lastResetMs > 0L && (now - lastResetMs) >= 24L * 60L * 60L * 1000L
+        if (lastDay != todayKey || over24Hours) {
             runCatching { NotificationManagerCompat.from(context).cancelAll() }
             prefs.edit()
                 .putString("last_active_notif_day", todayKey)
+                .putLong(KEY_LAST_TRAY_RESET_MS, now)
                 .remove(KEY_DELIVERED_IDS)
                 .apply()
+        } else if (lastResetMs == 0L) {
+            prefs.edit().putLong(KEY_LAST_TRAY_RESET_MS, now).apply()
         }
     }
 }
 
 object NotificationRetention {
-    private const val ONE_DAY_MILLIS = 24L * 60L * 60L * 1000L
+    const val ONE_DAY_MILLIS = 24L * 60L * 60L * 1000L
 
     fun currentDayKey(nowMillis: Long = System.currentTimeMillis()): String {
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
@@ -182,10 +211,17 @@ object NotificationRetention {
         return (nextMidnight - nowMillis).coerceAtLeast(1000L)
     }
 
-    fun isActiveToday(notif: com.example.data.model.AppNotification, nowMillis: Long = System.currentTimeMillis()): Boolean {
+    /**
+     * Returns true if the notification is within its active 24-hour alert window.
+     * After 24 hours, it is removed from active tray/badge alerts while staying in history.
+     */
+    fun isWithin24Hours(notif: com.example.data.model.AppNotification, nowMillis: Long = System.currentTimeMillis()): Boolean {
         val createdMillis = notif.createdAt?.toDate()?.time ?: return true
-        val midnight = startOfTodayMidnightMillis(nowMillis)
-        return createdMillis >= midnight && (nowMillis - createdMillis) < ONE_DAY_MILLIS
+        return (nowMillis - createdMillis) < ONE_DAY_MILLIS
+    }
+
+    fun isActiveToday(notif: com.example.data.model.AppNotification, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return isWithin24Hours(notif, nowMillis)
     }
 }
 

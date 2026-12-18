@@ -74,6 +74,8 @@ import com.example.ui.components.StatusPill
 import com.example.ui.screens.BloodRequestFormDialog
 import com.example.ui.screens.helplineCategoryLabel
 
+import androidx.compose.material.icons.outlined.PersonAdd
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminDashboardScreen(
@@ -130,6 +132,7 @@ fun AdminDashboardScreen(
     onAutoCheckExpiredNotifications: () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onUpdateUserRole: (String, String, List<String>, String, String) -> Unit,
+    onCreateOrgUser: (String, String, String, String, String, String, String, String, String, String, String, String, String, List<String>, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cb -> cb(false, "") },
     onSaveOrgConfig: (OrganizationConfig) -> Unit,
     onBack: () -> Unit
 ) {
@@ -144,6 +147,7 @@ fun AdminDashboardScreen(
     val pendingAppsCount = joinApplications.count { it.status == "pending" }
 
     // Quick-action dialog triggers
+    var showQuickCreateOrgUser by remember { mutableStateOf(false) }
     var showQuickMember by remember { mutableStateOf(false) }
     var showQuickVolunteer by remember { mutableStateOf(false) }
     var showQuickActivity by remember { mutableStateOf(false) }
@@ -319,6 +323,15 @@ fun AdminDashboardScreen(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (currentUser.hasPermission("manage_members")) {
+                                AnimatedOutlinedButton(
+                                    text = tr("ইমেইল-পাসওয়ার্ডে সংগঠন ইউজার তৈরি", "Create Org User (Email & Password)"),
+                                    onClick = { showQuickCreateOrgUser = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    icon = Icons.Outlined.PersonAdd,
+                                    filledTint = true,
+                                    accentColor = primary,
+                                    testTag = "admin_quick_create_org_user_btn"
+                                )
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     AnimatedOutlinedButton(tr("সদস্য যোগ", "Add Member"), { showQuickMember = true }, Modifier.weight(1f), Icons.Outlined.Group)
                                     AnimatedOutlinedButton(tr("স্বেচ্ছাসেবক যোগ", "Add Volunteer"), { showQuickVolunteer = true }, Modifier.weight(1f), Icons.Outlined.VolunteerActivism, accentColor = secondary)
@@ -352,6 +365,7 @@ fun AdminDashboardScreen(
 
                 "people" -> AdminPeoplePane(
                     initialSubTab = requestedPeopleTab,
+                    isSuperAdmin = currentUser.isSuperAdmin,
                     allUsers = allUsers,
                     members = members,
                     volunteers = volunteers,
@@ -363,7 +377,9 @@ fun AdminDashboardScreen(
                     onSaveVolunteer = onSaveVolunteer,
                     onDeleteVolunteer = onDeleteVolunteer,
                     onLogVolunteerAttendance = onLogVolunteerAttendance,
-                    onProcessJoinApplication = onProcessJoinApplication
+                    onProcessJoinApplication = onProcessJoinApplication,
+                    onCreateOrgUser = onCreateOrgUser,
+                    onUpdateUserRole = onUpdateUserRole
                 )
 
                 "beneficiaries" -> AdminBeneficiariesPane(
@@ -430,12 +446,21 @@ fun AdminDashboardScreen(
                     allUsers = allUsers,
                     orgConfig = orgConfig,
                     onUpdateUserRole = onUpdateUserRole,
+                    onCreateOrgUser = onCreateOrgUser,
                     onSaveOrgConfig = onSaveOrgConfig
                 )
             }
         }
     }
 
+    if (showQuickCreateOrgUser) {
+        CreateOrgUserDialog(
+            orgConfig = orgConfig,
+            isSuperAdmin = currentUser.isSuperAdmin,
+            onDismiss = { showQuickCreateOrgUser = false },
+            onSubmit = onCreateOrgUser
+        )
+    }
     if (showQuickMember) {
         MemberFormDialog(null, orgConfig.positions.ifEmpty { com.example.core.AppConstants.DEFAULT_POSITIONS }, orgConfig, { showQuickMember = false }) { id, n, p, ph, em, bg, pos, jd, ad, st ->
             onSaveMember(id, n, p, ph, em, bg, pos, jd, ad, st)

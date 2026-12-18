@@ -11,9 +11,11 @@ import com.example.data.model.HumanitarianActivity
 import com.example.data.model.JoinApplication
 import com.example.data.model.MemberDirectoryEntry
 import com.example.data.model.NoticeItem
+import com.example.data.model.OrgMember
 import com.example.data.model.OrganizationConfig
 import com.example.data.model.ServiceCategory
 import com.example.data.model.ServiceRequest
+import com.example.data.model.Volunteer
 import com.example.data.model.filterNonNullMap
 import com.example.data.model.serverTs
 import com.google.firebase.Firebase
@@ -167,6 +169,20 @@ class OrganizationRepository(
         observeOrgCollection<JoinApplication>(
             collection = "join_applications",
             queryBuilder = { it.whereEqualTo("applicantUid", uid) },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeMyMemberRecords(uid: String): Flow<List<OrgMember>> =
+        observeOrgCollection<OrgMember>(
+            collection = "members",
+            queryBuilder = { it.whereEqualTo("linkedUid", uid) },
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+        )
+
+    fun observeMyVolunteerRecords(uid: String): Flow<List<Volunteer>> =
+        observeOrgCollection<Volunteer>(
+            collection = "volunteers",
+            queryBuilder = { it.whereEqualTo("linkedUid", uid) },
             postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
         )
 

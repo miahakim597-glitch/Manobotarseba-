@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,9 +29,11 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Bloodtype
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsNone
@@ -62,8 +65,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.NotificationRetention
 import com.example.core.UiState
 import com.example.core.tr
 import com.example.data.model.AppNotification
@@ -86,19 +92,31 @@ fun NotificationsScreen(
     notifications: List<AppNotification>,
     notificationsEnabled: Boolean,
     hasSystemPermission: Boolean,
+    retentionTickMillis: Long = System.currentTimeMillis(),
     onToggleNotifications: (Boolean) -> Unit,
     onOpenSystemSettings: () -> Unit,
     onMarkRead: (AppNotification) -> Unit,
-    canDelete: (AppNotification) -> Boolean = { false },
+    canDelete: (AppNotification) -> Boolean = { true },
     onDeleteNotification: (AppNotification) -> Unit = {},
+    onClearAllHistory: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val active = notificationsEnabled && hasSystemPermission
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    val timeFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
+
+    val activeAlerts = remember(notifications, retentionTickMillis) {
+        notifications.filter { NotificationRetention.isWithin24Hours(it, retentionTickMillis) }
+    }
+    val historyAlerts = remember(notifications, retentionTickMillis) {
+        notifications.filter { !NotificationRetention.isWithin24Hours(it, retentionTickMillis) }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(tr("বিজ্ঞপ্তিসমূহ", "Notifications"), style = MaterialTheme.typography.titleLarge) },
+                title = { Text(tr("বিজ্ঞপ্তি ও ইতিহাস", "Notifications & History"), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = tr("ফিরে যান", "Back"))
@@ -145,8 +163,8 @@ fun NotificationsScreen(
                             Text(
                                 text = when {
                                     active -> tr(
-                                        "নতুন নোটিশ, রক্তের অনুরোধ ও বার্তা রিয়েল-টাইমে পাবেন। প্রতিদিন রাত ১২:০০টার পর ২৪ ঘণ্টার পুরোনো বিজ্ঞপ্তি স্বয়ংক্রিয়ভাবে মুছে যায়।",
-                                        "Receive real-time alerts. Notifications auto-clear daily after 12:00 AM midnight."
+                                        "২৪ ঘণ্টা পর সক্রিয় অ্যালার্ট স্বয়ংক্রিয়ভাবে সরে যাবে, তবে সম্পূর্ণ তালিকা ও ইতিহাস এখানে সংরক্ষিত থাকবে এবং আপনি চাইলে যেকোনো বিজ্ঞপ্তি মুছতে পারবেন।",
+                                        "Active alerts auto-clear after 24 hours, while full history stays preserved here and can be removed anytime."
                                     )
                                     notificationsEnabled && !hasSystemPermission -> tr("ডিভাইসের নোটিফিকেশন অনুমতি প্রয়োজন।", "Device notification permission is required.")
                                     else -> tr("জরুরি রক্তের অনুরোধ ও নোটিশ পেতে চালু করুন।", "Enable to receive urgent blood alerts and notices.")
@@ -174,6 +192,17 @@ fun NotificationsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    if (notifications.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        AnimatedOutlinedButton(
+                            text = tr("সব ইতিহাস মুছুন (${notifications.size})", "Clear All History (${notifications.size})"),
+                            onClick = { confirmClearHistory = true },
+                            icon = Icons.Outlined.DeleteSweep,
+                            accentColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "clear_all_notif_history_btn"
+                        )
+                    }
                 }
             }
 
@@ -186,52 +215,200 @@ fun NotificationsScreen(
                     )
                 }
             } else {
-                items(notifications, key = { it.id }) { notif ->
-                    EmbossedCard(
-                        onClick = { if (!notif.read) onMarkRead(notif) },
-                        containerColor = if (notif.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                modifier = Modifier.size(40.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = when (notif.type) {
-                                            "message" -> Icons.AutoMirrored.Outlined.Chat
-                                            "blood_request" -> Icons.Outlined.Bloodtype
-                                            "event" -> Icons.Outlined.Event
-                                            "payment_update" -> Icons.Outlined.Payments
-                                            else -> Icons.Outlined.Campaign
-                                        },
-                                        contentDescription = null,
-                                        tint = if (notif.type == "blood_request") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(notif.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                Text(notif.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (!notif.read) {
-                                StatusPill(label = tr("নতুন", "New"), color = MaterialTheme.colorScheme.primary)
-                            }
-                            if (canDelete(notif)) {
-                                IconButton(onClick = { onDeleteNotification(notif) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = tr("বিজ্ঞপ্তি মুছুন", "Delete Notification"),
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
+                if (activeAlerts.isNotEmpty()) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "সাম্প্রতিক সক্রিয় বিজ্ঞপ্তি (২৪ ঘণ্টার মধ্যে) • ${activeAlerts.size}",
+                                    "Active Alerts (Within 24h) • ${activeAlerts.size}"
+                                ),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
+                    items(activeAlerts, key = { "active_${it.id}" }) { notif ->
+                        NotificationHistoryCard(
+                            notif = notif,
+                            isActive24h = true,
+                            timeLabel = notif.createdAt?.toDate()?.let { timeFmt.format(it) }.orEmpty(),
+                            canDelete = canDelete(notif),
+                            onMarkRead = { if (!notif.read) onMarkRead(notif) },
+                            onDelete = { onDeleteNotification(notif) }
+                        )
+                    }
+                }
+
+                if (historyAlerts.isNotEmpty()) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "বিজ্ঞপ্তির ইতিহাস (২৪ ঘণ্টা অতিক্রান্ত) • ${historyAlerts.size}",
+                                    "Notification History (Older than 24h) • ${historyAlerts.size}"
+                                ),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    items(historyAlerts, key = { "history_${it.id}" }) { notif ->
+                        NotificationHistoryCard(
+                            notif = notif,
+                            isActive24h = false,
+                            timeLabel = notif.createdAt?.toDate()?.let { timeFmt.format(it) }.orEmpty(),
+                            canDelete = canDelete(notif),
+                            onMarkRead = { if (!notif.read) onMarkRead(notif) },
+                            onDelete = { onDeleteNotification(notif) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(tr("সকল বিজ্ঞপ্তির ইতিহাস মুছবেন?", "Clear All Notification History?")) },
+            text = {
+                Text(
+                    tr(
+                        "আপনার তালিকায় থাকা সকল (${notifications.size}টি) বিজ্ঞপ্তি ও ইতিহাস সরে যাবে।",
+                        "All ${notifications.size} notification(s) will be removed from your history list."
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearHistory = false
+                        onClearAllHistory()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_notif_history_btn")
+                ) {
+                    Text(tr("সব মুছুন", "Clear All"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistory = false }) {
+                    Text(tr("বাতিল", "Cancel"))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun NotificationHistoryCard(
+    notif: AppNotification,
+    isActive24h: Boolean,
+    timeLabel: String,
+    canDelete: Boolean,
+    onMarkRead: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val containerColor = when {
+        isActive24h && !notif.read -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        !isActive24h -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    EmbossedCard(
+        onClick = onMarkRead,
+        containerColor = containerColor
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = when (notif.type) {
+                            "message" -> Icons.AutoMirrored.Outlined.Chat
+                            "blood_request" -> Icons.Outlined.Bloodtype
+                            "event" -> Icons.Outlined.Event
+                            "payment_update" -> Icons.Outlined.Payments
+                            else -> Icons.Outlined.Campaign
+                        },
+                        contentDescription = null,
+                        tint = if (notif.type == "blood_request") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = notif.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (notif.body.isNotBlank()) {
+                    Text(
+                        text = notif.body,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (timeLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                if (isActive24h) {
+                    StatusPill(
+                        label = if (!notif.read) tr("নতুন", "New") else tr("সক্রিয়", "Active"),
+                        color = if (!notif.read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                    )
+                } else {
+                    StatusPill(
+                        label = tr("ইতিহাস", "History"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (canDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("delete_notif_${notif.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = tr("বিজ্ঞপ্তি মুছুন", "Delete Notification"),
+                        tint = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }
@@ -410,6 +587,7 @@ private fun ChatThreadScreen(
     onMarkSeen: (List<ChatMessage>) -> Unit,
     onBack: () -> Unit
 ) {
+    BackHandler { onBack() }
     val otherUid = conversation.participantUids.firstOrNull { it != selfUid }.orEmpty()
     val otherName = conversation.participantNames[otherUid].orEmpty().ifBlank { tr("সদস্য", "Member") }
 

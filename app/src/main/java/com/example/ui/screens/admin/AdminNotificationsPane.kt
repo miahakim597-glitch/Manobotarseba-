@@ -83,13 +83,6 @@ fun AdminNotificationsPane(
     val errorCol = MaterialTheme.colorScheme.error
     val timeFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
 
-    LaunchedEffect(Unit) {
-        onAutoCheckExpired()
-    }
-    LaunchedEffect(notifications.size) {
-        onAutoCheckExpired()
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         EmbossedCard(
             modifier = Modifier
@@ -118,14 +111,14 @@ fun AdminNotificationsPane(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = tr("নোটিফিকেশন নিয়ন্ত্রণ ও অটো-রিমুভ", "Notification Control & Auto-Removal"),
+                        text = tr("নোটিফিকেশন নিয়ন্ত্রণ ও ২৪ ঘণ্টা সতর্কতা", "Notification Control & 24h Alert"),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = tr(
-                            "প্রতিদিন রাত ১২:০০টার পর ২৪ ঘণ্টার পুরোনো বিজ্ঞপ্তি স্বয়ংক্রিয়ভাবে রিমুভ হয়। এখান থেকে নতুন বিজ্ঞপ্তি পাঠাতে এবং যেকোনো বিজ্ঞপ্তি মুছতে পারবেন।",
-                            "Notifications older than midnight / 24h auto-remove daily at 12:00 AM. You can send new alerts or remove any item anytime."
+                            "২৪ ঘণ্টা পর সক্রিয় অ্যালার্ট স্বয়ংক্রিয়ভাবে সরে যাবে, তবে সম্পূর্ণ তালিকা ও ইতিহাস সংরক্ষিত থাকবে। ব্যবহারকারীরা নিজস্ব তালিকা থেকে এবং অ্যাডমিন এখান থেকে যেকোনো বিজ্ঞপ্তি মুছতে পারবেন।",
+                            "Active alerts expire automatically after 24h while history stays preserved. Users can remove items from their list, and admins can manage/clear all here."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -149,7 +142,7 @@ fun AdminNotificationsPane(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AnimatedOutlinedButton(
-                    text = tr("পুরোনো পরিষ্কার", "Purge Expired"),
+                    text = tr("পুরোনো পরিষ্কার", "Purge >24h"),
                     onClick = onPurgeExpiredNotifications,
                     icon = Icons.Outlined.AutoDelete,
                     accentColor = secondary,
@@ -189,7 +182,7 @@ fun AdminNotificationsPane(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(notifications, key = { it.id }) { notif ->
-                    val isToday = NotificationRetention.isActiveToday(notif)
+                    val isWithin24h = NotificationRetention.isWithin24Hours(notif)
                     val timeLabel = notif.createdAt?.toDate()?.let { timeFmt.format(it) }.orEmpty()
                     val audienceLabel = if (notif.targetUid == "all_members") {
                         tr("সকল সদস্য", "All Members")
@@ -239,8 +232,8 @@ fun AdminNotificationsPane(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     StatusPill(
-                                        label = if (isToday) tr("আজকের", "Active") else tr("মেয়াদোত্তীর্ণ", "Expired"),
-                                        color = if (isToday) primary else tertiary
+                                        label = if (isWithin24h) tr("সক্রিয় (<২৪ ঘণ্টা)", "Active (<24h)") else tr("ইতিহাস (>২৪ ঘণ্টা)", "History (>24h)"),
+                                        color = if (isWithin24h) primary else secondary
                                     )
                                 }
                                 if (notif.body.isNotBlank()) {

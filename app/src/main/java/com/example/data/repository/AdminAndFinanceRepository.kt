@@ -17,9 +17,14 @@ import com.example.data.model.VolunteerLog
 import com.example.data.model.filterNonNullMap
 import com.example.data.model.serverTs
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.auth
+import com.google.firebase.auth.userProfileChangeRequest
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -184,6 +189,259 @@ class AdminAndFinanceRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun createOrganizationUserDirect(
+        name: String,
+        email: String,
+        password: String,
+        phone: String,
+        bloodGroup: String,
+        address: String,
+        dateOfBirth: String,
+        orgType: String, // "member" | "volunteer" | "admin"
+        position: String,
+        joiningDate: String,
+        skills: String,
+        availability: String,
+        status: String,
+        permissions: List<String>,
+        photoURL: String
+    ): Result<Unit> {
+        return try {
+            val adminUid = requireUid()
+            val cleanName = name.trim().take(100)
+            val cleanEmail = email.trim()
+            val cleanPhone = phone.trim().take(30)
+            val cleanBlood = bloodGroup.trim().ifBlank { "O+" }
+            val cleanAddress = address.trim().take(300)
+            val cleanDob = dateOfBirth.trim().take(40)
+            val cleanJoinDate = joiningDate.trim().ifBlank {
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date())
+            }
+            val safeType = when (orgType) {
+                "volunteer" -> "volunteer"
+                "admin" -> if (adminUid == AppConstants.SUPER_ADMIN_UID) "admin" else "member"
+                else -> "member"
+            }
+            val finalPosition = position.trim().ifBlank {
+                when (safeType) {
+                    "admin" -> "অ্যাডমিন"
+                    "volunteer" -> "সক্রিয় স্বেচ্ছাসেবক"
+                    else -> "কার্যকরী সদস্য"
+                }
+            }.take(100)
+            val finalStatus = if (status == AppConstants.STATUS_INACTIVE) AppConstants.STATUS_INACTIVE else AppConstants.STATUS_ACTIVE
+            val safePhoto = photoURL.trim()
+
+            require(cleanName.isNotBlank()) { "ব্যবহারকারীর নাম অবশ্যই লিখুন।" }
+            require(cleanEmail.contains("@") && cleanEmail.contains(".")) { "সঠিক ইমেইল ঠিকানা লিখুন।" }
+            require(password.length >= 6) { "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।" }
+            require(cleanPhone.length >= 3) { "সঠিক মোবাইল নম্বর লিখুন।" }
+
+            val appCtx = com.example.data.media.AppMediaContextHolder.get()
+                ?: return Result.failure(IllegalStateException("অ্যাপ সিস্টেম প্রস্তুত নয়, আবার চেষ্টা করুন।"))
+
+            val creatorApp = FirebaseApp.getApps(appCtx)
+                .firstOrNull { it.name == "admin_user_creator" }
+                ?: FirebaseApp.initializeApp(
+                    appCtx,
+                    FirebaseApp.getInstance().options,
+                    "admin_user_creator"
+                )
+
+            val secondaryAuth = FirebaseAuth.getInstance(creatorApp)
+            val secondaryDb = FirebaseFirestore.getInstance(creatorApp)
+
+            val newUid: String = try {
+                runCatching { secondaryAuth.signOut() }
+                val authRes = secondaryAuth.createUserWithEmailAndPassword(cleanEmail, password).await()
+                val createdUser = authRes.user
+                    ?: return Result.failure(IllegalStateException("অ্যাকাউন্ট তৈরি সম্পন্ন হয়নি।"))
+                runCatching {
+                    createdUser.updateProfile(
+                        userProfileChangeRequest { displayName = cleanName }
+                    ).await()
+                }
+                val uid = createdUser.uid
+
+                // Satisfy firestore.rules users/{uid} create rules: role=='member', permissions==[], status=='active'
+                val userCreatePayload = filterNonNullMap(
+                    "uid" to uid,
+                    "name" to cleanName,
+                    "email" to cleanEmail,
+                    "phone" to cleanPhone,
+                    "photoURL" to safePhoto.ifBlank { null },
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "role" to AppConstants.ROLE_MEMBER,
+                    "permissions" to emptyList<String>(),
+                    "status" to AppConstants.STATUS_ACTIVE,
+                    "position" to finalPosition,
+                    "bloodGroup" to cleanBlood,
+                    "dateOfBirth" to cleanDob.ifBlank { null },
+                    "address" to cleanAddress.ifBlank { null },
+                    "createdAt" to serverTs(),
+                    "updatedAt" to serverTs()
+                )
+                try {
+                    secondaryDb.collection("users").document(uid).set(userCreatePayload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && safePhoto.startsWith("data:image/")) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(safePhoto)
+                        val fb = userCreatePayload.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank()) put("photoURL", shortPhoto) else remove("photoURL")
+                        }
+                        secondaryDb.collection("users").document(uid).set(fb).await()
+                    } else {
+                        throw e
+                    }
+                }
+                uid
+            } finally {
+                runCatching { secondaryAuth.signOut() }
+            }
+
+            val isCallerSuper = adminUid == AppConstants.SUPER_ADMIN_UID
+            val finalRole = if (isCallerSuper && safeType == "admin") AppConstants.ROLE_ADMIN else AppConstants.ROLE_MEMBER
+            val finalPerms = if (finalRole == AppConstants.ROLE_ADMIN) permissions.distinct() else emptyList()
+
+            if (isCallerSuper && (finalRole == AppConstants.ROLE_ADMIN || finalStatus == AppConstants.STATUS_INACTIVE)) {
+                updateUserRoleAndPermissions(newUid, finalRole, finalPerms, finalStatus, finalPosition)
+            } else if (finalStatus == AppConstants.STATUS_INACTIVE) {
+                db.collection("users").document(newUid).update(
+                    mapOf("status" to finalStatus, "position" to finalPosition, "updatedAt" to serverTs())
+                ).await()
+            }
+
+            val dirMap = filterNonNullMap(
+                "uid" to newUid,
+                "name" to cleanName,
+                "photoURL" to safePhoto.ifBlank { null },
+                "position" to finalPosition,
+                "role" to finalRole,
+                "status" to finalStatus,
+                "organizationId" to AppConstants.ORGANIZATION_ID,
+                "updatedAt" to serverTs()
+            )
+            runCatching {
+                db.collection("member_directory").document(newUid).set(dirMap, SetOptions.merge()).await()
+            }
+
+            if (safeType == "volunteer") {
+                val volRef = db.collection("volunteers").document()
+                val volPayload = filterNonNullMap(
+                    "name" to cleanName,
+                    "photoURL" to safePhoto.ifBlank { null },
+                    "phone" to cleanPhone,
+                    "skills" to skills.trim().ifBlank { "মানবিক সহায়তা ও মাঠপর্যায়ের কার্যক্রম" },
+                    "availability" to availability.trim().ifBlank { "প্রয়োজনে সর্বদা প্রস্তুত" },
+                    "bloodGroup" to cleanBlood,
+                    "joiningDate" to cleanJoinDate,
+                    "dateOfBirth" to cleanDob.ifBlank { null },
+                    "address" to cleanAddress.ifBlank { null },
+                    "status" to finalStatus,
+                    "linkedUid" to newUid,
+                    "badgeLevel" to finalPosition,
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "createdBy" to adminUid,
+                    "createdAt" to serverTs(),
+                    "updatedAt" to serverTs()
+                )
+                volRef.set(volPayload).await()
+            } else {
+                val memRef = db.collection("members").document()
+                val memPayload = filterNonNullMap(
+                    "name" to cleanName,
+                    "photoURL" to safePhoto.ifBlank { null },
+                    "phone" to cleanPhone,
+                    "email" to cleanEmail,
+                    "bloodGroup" to cleanBlood,
+                    "position" to finalPosition,
+                    "joiningDate" to cleanJoinDate,
+                    "dateOfBirth" to cleanDob.ifBlank { null },
+                    "address" to cleanAddress.ifBlank { null },
+                    "status" to finalStatus,
+                    "linkedUid" to newUid,
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "createdBy" to adminUid,
+                    "createdAt" to serverTs(),
+                    "updatedAt" to serverTs()
+                )
+                memRef.set(memPayload).await()
+            }
+
+            runCatching {
+                orgRepo.createNotification(
+                    targetUid = newUid,
+                    senderUid = adminUid,
+                    title = "সংগঠন সদস্য পোর্টালে স্বাগতম!",
+                    body = "অভিনন্দন $cleanName! আপনাকে '$finalPosition' পদে যুক্ত করা হয়েছে। আপনার স্মার্ট আইডি কার্ড, সদস্য ডিরেক্টরি ও সদস্য পোর্টাল সক্রিয় হয়েছে।",
+                    type = "announcement",
+                    referenceId = newUid
+                )
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthUserCollisionException) {
+            Result.failure(IllegalStateException("এই ইমেইল দিয়ে পূর্বেই একটি অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে 'অ্যাডমিন ও অনুমতি' তালিকা থেকে পদবী যুক্ত করুন অথবা নতুন ইমেইল দিন।"))
+        } catch (e: FirebaseAuthWeakPasswordException) {
+            Result.failure(IllegalStateException("পাসওয়ার্ডটি অত্যন্ত দুর্বল; কমপক্ষে ৬ অক্ষরের শক্তিশালী পাসওয়ার্ড দিন।"))
+        } catch (e: FirebaseAuthInvalidCredentialsException) {
+            Result.failure(IllegalStateException("প্রদত্ত ইমেইল ঠিকানাটি সঠিক নয়।"))
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "users")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun syncLinkedUserAccountFromAdminEdit(
+        targetUid: String,
+        name: String,
+        photoURL: String,
+        phone: String,
+        bloodGroup: String,
+        address: String,
+        position: String,
+        status: String
+    ) {
+        val cleanUid = targetUid.trim()
+        if (cleanUid.isBlank() || cleanUid == AppConstants.SUPER_ADMIN_UID) return
+        val callerUid = auth.currentUser?.uid ?: return
+        val isCallerSuper = callerUid == AppConstants.SUPER_ADMIN_UID
+        runCatching {
+            val userUpdates = if (isCallerSuper) {
+                filterNonNullMap(
+                    "name" to name.trim().ifBlank { null },
+                    "phone" to phone.trim().ifBlank { null },
+                    "photoURL" to photoURL.trim().ifBlank { null },
+                    "bloodGroup" to bloodGroup.trim().ifBlank { null },
+                    "address" to address.trim().ifBlank { null },
+                    "position" to position.trim(),
+                    "status" to status,
+                    "updatedAt" to serverTs()
+                )
+            } else {
+                mapOf(
+                    "status" to status,
+                    "position" to position.trim(),
+                    "updatedAt" to serverTs()
+                )
+            }
+            db.collection("users").document(cleanUid).update(userUpdates).await()
+
+            val dirUpdates = filterNonNullMap(
+                "uid" to cleanUid,
+                "name" to name.trim().ifBlank { null },
+                "photoURL" to photoURL.trim().ifBlank { null },
+                "position" to position.trim().ifBlank { null },
+                "status" to status,
+                "organizationId" to AppConstants.ORGANIZATION_ID,
+                "updatedAt" to serverTs()
+            )
+            db.collection("member_directory").document(cleanUid).set(dirUpdates, SetOptions.merge()).await()
         }
     }
 
@@ -355,6 +613,21 @@ class AdminAndFinanceRepository(
                         ref.update(fb).await()
                     } else throw e
                 }
+                val resolvedLinkedUid = linkedUid.trim().ifBlank {
+                    runCatching { ref.get().await().getString("linkedUid").orEmpty() }.getOrDefault("")
+                }
+                if (resolvedLinkedUid.isNotBlank()) {
+                    syncLinkedUserAccountFromAdminEdit(
+                        targetUid = resolvedLinkedUid,
+                        name = name,
+                        photoURL = photoURL,
+                        phone = phone,
+                        bloodGroup = bloodGroup,
+                        address = address,
+                        position = position,
+                        status = status
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -446,6 +719,22 @@ class AdminAndFinanceRepository(
                         }
                         ref.update(fb).await()
                     } else throw e
+                }
+                val resolvedLinkedUid = runCatching { ref.get().await().getString("linkedUid").orEmpty() }.getOrDefault("")
+                if (resolvedLinkedUid.isNotBlank()) {
+                    val userPos = runCatching {
+                        db.collection("users").document(resolvedLinkedUid).get().await().getString("position").orEmpty()
+                    }.getOrDefault("")
+                    syncLinkedUserAccountFromAdminEdit(
+                        targetUid = resolvedLinkedUid,
+                        name = name,
+                        photoURL = photoURL,
+                        phone = phone,
+                        bloodGroup = bloodGroup,
+                        address = address,
+                        position = userPos.ifBlank { "সক্রিয় স্বেচ্ছাসেবক" },
+                        status = status
+                    )
                 }
             }
             Result.success(Unit)

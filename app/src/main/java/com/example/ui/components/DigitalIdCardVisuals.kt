@@ -87,6 +87,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.DigitalIdCardData
 import com.example.core.IdCardArtworkRenderer
+import com.example.core.QrAndPdfGenerator
 import com.example.core.tr
 
 private val IdWhite = Color(0xFFFFFFFF)
@@ -110,6 +111,7 @@ fun IdCardFrontView(
     qrImageBitmap: ImageBitmap?,
     onQrClick: () -> Unit,
     onEditDateOfBirth: () -> Unit = {},
+    onEditIssueDate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -123,6 +125,9 @@ fun IdCardFrontView(
                 }.asImageBitmap()
             }
         }.getOrNull()
+    }
+    val effectiveQrBitmap = qrImageBitmap ?: remember(data.qrPayload) {
+        QrAndPdfGenerator.generateQrBitmap(data.qrPayload, 1024)?.asImageBitmap()
     }
     val isActive = data.statusLabel.contains("সক্রিয়") || data.statusLabel.equals("Active", ignoreCase = true)
     Surface(
@@ -303,7 +308,7 @@ fun IdCardFrontView(
                                 }
                             }
 
-                            if (qrImageBitmap != null) {
+                            if (effectiveQrBitmap != null) {
                                 Surface(
                                     shape = RoundedCornerShape((2f * s).dp),
                                     color = IdWhite,
@@ -311,7 +316,7 @@ fun IdCardFrontView(
                                     modifier = Modifier.clickable(onClick = onQrClick)
                                 ) {
                                     Image(
-                                        bitmap = qrImageBitmap,
+                                        bitmap = effectiveQrBitmap,
                                         contentDescription = tr("যাচাইযোগ্য QR কোড", "Verifiable QR Code"),
                                         filterQuality = FilterQuality.None,
                                         modifier = Modifier
@@ -431,15 +436,36 @@ fun IdCardFrontView(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            ClassicNidFieldRow(
-                                label = tr("ইস্যু তারিখ:", "Issue Date:"),
-                                value = data.joiningDate.ifBlank { "—" },
-                                valueColor = IdInk,
-                                valueSize = cardSp(9.7f),
-                                labelSize = cardSp(8.9f),
-                                labelWidthDp = fieldLabelW,
-                                boldValue = true
-                            )
+                            val issueDateText = data.joiningDate.trim()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onEditIssueDate),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tr("ইস্যু তারিখ:", "Issue Date:"),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = cardSp(8.9f),
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = IdMuted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.width(fieldLabelW)
+                                )
+                                Text(
+                                    text = issueDateText.ifBlank { tr("তারিখ নির্ধারণ করুন", "Set Issue Date") },
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = cardSp(9.7f),
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = if (issueDateText.isNotBlank()) IdInk else IdTrustBlue,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             // Row 7: Prominent Crimson ID NO line aligned cleanly beside bottom of QR code
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -522,6 +548,7 @@ fun IdCardBackView(
     signatureBitmap: Bitmap?,
     onEditSignature: () -> Unit,
     onEditAddress: () -> Unit,
+    onEditIssueDate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -545,8 +572,8 @@ fun IdCardBackView(
     val blueOrgSealBitmap = remember(data.orgName, data.appTitle) {
         IdCardArtworkRenderer.renderBlueOrgSealBitmap(data.orgName, data.appTitle, 960).asImageBitmap()
     }
-    val pdf417Bitmap = remember(data.qrPayload) {
-        IdCardArtworkRenderer.renderPdf417BarcodeBitmap(data.qrPayload, 2400, 320).asImageBitmap()
+    val pdf417Bitmap = remember(data.barcodePayload) {
+        IdCardArtworkRenderer.renderPdf417BarcodeBitmap(data.barcodePayload, 2400, 165).asImageBitmap()
     }
 
     Surface(
@@ -807,24 +834,28 @@ fun IdCardBackView(
                                 )
                             }
                         }
-                        if (data.joiningDate.isNotBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = (1f * s).dp),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                Text(
-                                    text = "${tr("প্রদানের তারিখ", "Issued")}: ${data.joiningDate}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = cardSp(6.8f),
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    color = IdInk,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.End
-                                )
-                            }
+                        val backIssueText = data.joiningDate.trim()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = (1f * s).dp)
+                                .clickable(onClick = onEditIssueDate),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(
+                                text = if (backIssueText.isNotBlank()) {
+                                    "${tr("প্রদানের তারিখ", "Issued")}: $backIssueText"
+                                } else {
+                                    tr("প্রদানের তারিখ নির্ধারণ করুন", "Set Issue Date")
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = cardSp(6.8f),
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = if (backIssueText.isNotBlank()) IdInk else IdTrustBlue,
+                                maxLines = 1,
+                                textAlign = TextAlign.End
+                            )
                         }
                     }
 
@@ -846,7 +877,7 @@ fun IdCardBackView(
                             Image(
                                 bitmap = pdf417Bitmap,
                                 contentDescription = tr("যাচাইযোগ্য বারকোড", "Verification Barcode"),
-                                contentScale = ContentScale.FillBounds,
+                                contentScale = ContentScale.Fit,
                                 filterQuality = FilterQuality.None,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -1168,6 +1199,181 @@ fun DateOfBirthOverrideDialog(
         confirmButton = {
             TextButton(onClick = {
                 onSave("$selectedDay $selectedMonth $selectedYear")
+                onDismiss()
+            }) {
+                Text(tr("সংরক্ষণ", "Save"), color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("বাতিল", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IssueDateOverrideDialog(
+    currentIssueDate: String,
+    defaultIssueDate: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    val monthPairs = listOf(
+        "01" to tr("জানুয়ারি (01)", "Jan (01)"),
+        "02" to tr("ফেব্রুয়ারি (02)", "Feb (02)"),
+        "03" to tr("মার্চ (03)", "Mar (03)"),
+        "04" to tr("এপ্রিল (04)", "Apr (04)"),
+        "05" to tr("মে (05)", "May (05)"),
+        "06" to tr("জুন (06)", "Jun (06)"),
+        "07" to tr("জুলাই (07)", "Jul (07)"),
+        "08" to tr("আগস্ট (08)", "Aug (08)"),
+        "09" to tr("সেপ্টেম্বর (09)", "Sep (09)"),
+        "10" to tr("অক্টোবর (10)", "Oct (10)"),
+        "11" to tr("নভেম্বর (11)", "Nov (11)"),
+        "12" to tr("ডিসেম্বর (12)", "Dec (12)")
+    )
+    val days = (1..31).map { it.toString().padStart(2, '0') }
+    val cal = remember { java.util.Calendar.getInstance() }
+    val currentYear = cal.get(java.util.Calendar.YEAR)
+    val years = ((currentYear + 2) downTo 2015).map { it.toString() }
+
+    val parsedParts = com.example.core.parseIssueDateParts(currentIssueDate)
+        ?: com.example.core.parseIssueDateParts(defaultIssueDate)
+    val todayDay = cal.get(java.util.Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+    val todayMonth = (cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')
+    val todayYear = currentYear.toString()
+
+    var selectedDay by remember(currentIssueDate) {
+        mutableStateOf(parsedParts?.first?.takeIf { it in days } ?: todayDay)
+    }
+    var selectedMonth by remember(currentIssueDate) {
+        mutableStateOf(parsedParts?.second?.takeIf { m -> monthPairs.any { it.first == m } } ?: todayMonth)
+    }
+    var selectedYear by remember(currentIssueDate) {
+        mutableStateOf(parsedParts?.third?.takeIf { it in years } ?: todayYear)
+    }
+    var dayExpanded by remember { mutableStateOf(false) }
+    var monthExpanded by remember { mutableStateOf(false) }
+    var yearExpanded by remember { mutableStateOf(false) }
+
+    val formattedIso = "$selectedYear-$selectedMonth-$selectedDay"
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(tr("আইডি কার্ড ইস্যু তারিখ নির্ধারণ", "Set ID Card Issue Date")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = tr(
+                        "কার্ডের সামনে ও পিছনে ইস্যু/প্রদানের তারিখ (YYYY-MM-DD) মোবাইল থেকেই পরিবর্তন করুন:",
+                        "Set the issue date (YYYY-MM-DD) displayed on both Front & Back of the ID card:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExposedDropdownMenuBox(
+                        expanded = dayExpanded,
+                        onExpandedChange = { dayExpanded = !dayExpanded },
+                        modifier = Modifier.weight(0.9f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedDay,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(tr("দিন", "Day")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(dayExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = dayExpanded, onDismissRequest = { dayExpanded = false }) {
+                            days.forEach { d ->
+                                DropdownMenuItem(text = { Text(d) }, onClick = { selectedDay = d; dayExpanded = false })
+                            }
+                        }
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = monthExpanded,
+                        onExpandedChange = { monthExpanded = !monthExpanded },
+                        modifier = Modifier.weight(1.1f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedMonth,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(tr("মাস", "Month")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(monthExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = monthExpanded, onDismissRequest = { monthExpanded = false }) {
+                            monthPairs.forEach { (code, label) ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = { selectedMonth = code; monthExpanded = false })
+                            }
+                        }
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = yearExpanded,
+                        onExpandedChange = { yearExpanded = !yearExpanded },
+                        modifier = Modifier.weight(1.15f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedYear,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(tr("সাল", "Year")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(yearExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = yearExpanded, onDismissRequest = { yearExpanded = false }) {
+                            years.forEach { y ->
+                                DropdownMenuItem(text = { Text(y) }, onClick = { selectedYear = y; yearExpanded = false })
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            selectedDay = todayDay
+                            selectedMonth = todayMonth
+                            selectedYear = todayYear
+                        }
+                    ) {
+                        Text(tr("আজকের তারিখ বসান", "Use Today"), color = MaterialTheme.colorScheme.secondary)
+                    }
+                    TextButton(
+                        onClick = {
+                            onSave("")
+                            onDismiss()
+                        }
+                    ) {
+                        Text(tr("ডিফল্ট রাখুন", "Reset Default"), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Text(
+                    text = "${tr("নির্বাচিত ইস্যু তারিখ", "Selected Issue Date")}: $formattedIso",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(formattedIso)
                 onDismiss()
             }) {
                 Text(tr("সংরক্ষণ", "Save"), color = MaterialTheme.colorScheme.primary)

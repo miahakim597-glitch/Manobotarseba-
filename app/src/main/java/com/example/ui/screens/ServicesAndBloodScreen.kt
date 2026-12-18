@@ -66,10 +66,14 @@ import com.example.ui.components.EmbossedCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarm
 
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.ui.text.font.FontWeight
+
 @Composable
 fun ServicesAndBloodScreen(
     initialSubTab: Int = 0,
     isLoggedIn: Boolean,
+    isOrgUser: Boolean = false,
     userProfile: UserProfile?,
     orgConfig: OrganizationConfig,
     servicesState: UiState<List<ServiceCategory>>,
@@ -95,6 +99,40 @@ fun ServicesAndBloodScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        if (isLoggedIn) {
+            val stripColor = if (isOrgUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = stripColor.copy(alpha = 0.1f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isOrgUser) Icons.Outlined.Verified else Icons.Outlined.VolunteerActivism,
+                        contentDescription = null,
+                        tint = stripColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (isOrgUser) tr(
+                            "সংগঠন সদস্য: আপনি রক্তদাতা, সেবা ও সদস্য সুবিধাসমূহ অগ্রাধিকারভিত্তিতে ব্যবহার করতে পারবেন।",
+                            "Organization Member: Priority access to donor network, services & member tools."
+                        ) else tr(
+                            "সাধারণ ব্যবহারকারী: মানবিক সেবা ও রক্তের অনুরোধ করতে পারবেন।",
+                            "General User: Request humanitarian aid or blood support."
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = stripColor
+                    )
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

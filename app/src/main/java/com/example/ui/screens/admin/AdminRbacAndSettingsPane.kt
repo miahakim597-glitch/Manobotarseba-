@@ -42,16 +42,22 @@ import com.example.ui.components.BengaliEmptyState
 import com.example.ui.components.EmbossedCard
 import com.example.ui.components.StatusPill
 
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.ui.platform.testTag
+import com.example.core.tr
+
 @Composable
 fun AdminRbacAndSettingsPane(
     currentUser: UserProfile,
     allUsers: List<UserProfile>,
     orgConfig: OrganizationConfig,
     onUpdateUserRole: (String, String, List<String>, String, String) -> Unit,
+    onCreateOrgUser: (String, String, String, String, String, String, String, String, String, String, String, String, String, List<String>, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cb -> cb(false, "") },
     onSaveOrgConfig: (OrganizationConfig) -> Unit
 ) {
     var showSettings by remember { mutableStateOf(!currentUser.isSuperAdmin) }
     var editingUser by remember { mutableStateOf<UserProfile?>(null) }
+    var showCreateUserDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -79,13 +85,24 @@ fun AdminRbacAndSettingsPane(
         }
 
         if (!showSettings && currentUser.isSuperAdmin) {
+            AnimatedOutlinedButton(
+                text = tr("নতুন সংগঠন ইউজার তৈরি (ইমেইল ও পাসওয়ার্ড)", "Create Org User (Email & Password)"),
+                onClick = { showCreateUserDialog = true },
+                icon = Icons.Outlined.PersonAdd,
+                filledTint = true,
+                accentColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                testTag = "rbac_create_org_user_btn"
+            )
             if (allUsers.isEmpty()) {
                 LazyColumn(contentPadding = PaddingValues(16.dp)) {
                     item {
                         BengaliEmptyState(
                             icon = Icons.Outlined.AdminPanelSettings,
                             title = "নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি",
-                            subtitle = "নতুন সদস্যরা নিবন্ধন করলে এখান থেকে অ্যাডমিন নিয়োগ ও অনুমতি প্রদান করা যাবে।"
+                            subtitle = "নতুন সদস্যরা নিবন্ধন করলে বা সরাসরি তৈরি করলে এখান থেকে ভূমিকা, পদবী ও অনুমতি নির্ধারণ করা যাবে।"
                         )
                     }
                 }
@@ -142,6 +159,15 @@ fun AdminRbacAndSettingsPane(
                 onSave = onSaveOrgConfig
             )
         }
+    }
+
+    if (showCreateUserDialog) {
+        CreateOrgUserDialog(
+            orgConfig = orgConfig,
+            isSuperAdmin = currentUser.isSuperAdmin,
+            onDismiss = { showCreateUserDialog = false },
+            onSubmit = onCreateOrgUser
+        )
     }
 
     editingUser?.let { target ->
@@ -250,7 +276,7 @@ private fun OrganizationSettingsEditor(
 }
 
 @Composable
-private fun UserRolePermissionDialog(
+internal fun UserRolePermissionDialog(
     user: UserProfile,
     positions: List<String>,
     onDismiss: () -> Unit,

@@ -68,6 +68,11 @@ import com.example.ui.components.BengaliEmptyState
 import com.example.ui.components.EmbossedCard
 import com.example.ui.components.StatusPill
 
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Verified
+import com.example.data.model.OrgMember
+import com.example.data.model.Volunteer
+
 @Composable
 fun HomeScreen(
     isLoggedIn: Boolean,
@@ -86,10 +91,15 @@ fun HomeScreen(
     onOpenJoinApply: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     myJoinApplications: List<com.example.data.model.JoinApplication> = emptyList(),
-    orgConfig: com.example.data.model.OrganizationConfig = com.example.data.model.OrganizationConfig()
+    orgConfig: com.example.data.model.OrganizationConfig = com.example.data.model.OrganizationConfig(),
+    isOrgUser: Boolean = false,
+    myMemberRecord: OrgMember? = null,
+    myVolunteerRecord: Volunteer? = null,
+    onOpenOrgPortal: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showHomeIdCardDialog by remember { mutableStateOf(false) }
+    val effectiveIsOrgUser = isOrgUser || (userProfile?.isOrganizationUser(myJoinApplications, myMemberRecord != null, myVolunteerRecord != null) == true)
     val bg = MaterialTheme.colorScheme.background
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -148,6 +158,11 @@ fun HomeScreen(
                 }
                 if (userProfile != null) {
                     Spacer(modifier = Modifier.height(12.dp))
+                    val officialPos = userProfile.officialPosition.ifBlank {
+                        myMemberRecord?.position?.ifBlank { "" }
+                            ?: myVolunteerRecord?.badgeLevel?.ifBlank { "" }
+                            ?: ""
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -161,27 +176,37 @@ fun HomeScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val officialPos = userProfile.officialPosition
-                            val hasOfficialAccess = userProfile.canAccessOfficialIdCard(myJoinApplications)
                             Text(
-                                text = officialPos.ifBlank { tr("সেবাগ্রহীতা (সাধারণ ব্যবহারকারী)", "Service Recipient (General User)") },
+                                text = officialPos.ifBlank {
+                                    if (effectiveIsOrgUser) tr("সংগঠন সদস্য", "Organization Member")
+                                    else tr("সেবাগ্রহীতা (সাধারণ ব্যবহারকারী)", "Service Recipient (General User)")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = onSurfaceVariant
+                                color = if (effectiveIsOrgUser) primary else onSurfaceVariant
                             )
                         }
-                        val hasOfficialAccess = userProfile.canAccessOfficialIdCard(myJoinApplications)
                         StatusPill(
                             label = when {
                                 userProfile.isSuperAdmin -> tr("সুপার অ্যাডমিন", "Super Admin")
                                 userProfile.isAdminOrAbove -> tr("অ্যাডমিন", "Admin")
-                                hasOfficialAccess -> tr("সংগঠন সদস্য", "Org Member")
+                                effectiveIsOrgUser -> tr("সংগঠন সদস্য", "Org Member")
                                 else -> tr("সেবাগ্রহীতা", "Recipient")
                             },
                             color = if (userProfile.isAdminOrAbove) secondary else primary
                         )
                     }
-                    if (userProfile.canAccessOfficialIdCard(myJoinApplications)) {
+                    if (effectiveIsOrgUser) {
                         Spacer(modifier = Modifier.height(10.dp))
+                        AnimatedOutlinedButton(
+                            text = tr("সংগঠন সদস্য পোর্টাল ও ডিরেক্টরি", "Org Member Portal & Directory"),
+                            onClick = onOpenOrgPortal,
+                            icon = Icons.Outlined.Groups,
+                            accentColor = secondary,
+                            filledTint = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_open_org_portal_btn"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         AnimatedOutlinedButton(
                             text = tr("অফিসিয়াল স্মার্ট আইডি কার্ড দেখুন", "View Official Smart ID Card"),
                             onClick = { showHomeIdCardDialog = true },
@@ -191,6 +216,41 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "home_view_id_card_btn"
                         )
+                    } else {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = secondary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, secondary.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = tr("সাধারণ ব্যবহারকারী মোড (সেবাগ্রহীতা)", "General User Mode (Service Recipient)"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = secondary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = tr(
+                                        "সংগঠনের সদস্য বা স্বেচ্ছাসেবক হলে স্মার্ট আইডি কার্ড, সদস্য ডিরেক্টরি, চাঁদার রসিদ ও সাংগঠনিক পোর্টাল পাবেন।",
+                                        "Upgrade to an Organization Member or Volunteer to unlock Smart ID Card, Member Directory, Contribution Ledger & Org Portal."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AnimatedOutlinedButton(
+                                    text = tr("সংগঠনের সদস্য হতে আবেদন করুন", "Apply to Join Organization"),
+                                    onClick = onOpenJoinApply,
+                                    icon = Icons.Outlined.PersonAdd,
+                                    accentColor = secondary,
+                                    filledTint = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    testTag = "home_upgrade_org_user_btn"
+                                )
+                            }
+                        }
                     }
                     if (userProfile.isAdminOrAbove) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -273,11 +333,11 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickTile(
-                    title = tr("স্বেচ্ছাসেবক আবেদন", "Volunteer Apply"),
-                    subtitle = tr("সদস্য / স্বেচ্ছাসেবক ফরম", "Join Application"),
-                    icon = Icons.Outlined.PersonAdd,
+                    title = if (effectiveIsOrgUser) tr("সংগঠন পোর্টাল", "Org Portal") else tr("স্বেচ্ছাসেবক আবেদন", "Volunteer Apply"),
+                    subtitle = if (effectiveIsOrgUser) tr("ডিরেক্টরি ও সদস্য সেবা", "Directory & Portal") else tr("সদস্য / স্বেচ্ছাসেবক ফরম", "Join Application"),
+                    icon = if (effectiveIsOrgUser) Icons.Outlined.Verified else Icons.Outlined.PersonAdd,
                     accent = secondary,
-                    onClick = onOpenJoinApply,
+                    onClick = { if (effectiveIsOrgUser) onOpenOrgPortal() else onOpenJoinApply() },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -475,37 +535,50 @@ fun HomeScreen(
         }
     }
 
-    if (showHomeIdCardDialog && userProfile != null && userProfile.canAccessOfficialIdCard(myJoinApplications)) {
+    if (showHomeIdCardDialog && userProfile != null && effectiveIsOrgUser) {
         val approvedApp = myJoinApplications.firstOrNull { it.status == "approved" }
-        val joinedDate = remember(userProfile.createdAt) {
-            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
-            userProfile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
+        val defaultJoinedDate = remember(userProfile.uid, userProfile.createdAt, myMemberRecord?.joiningDate, myVolunteerRecord?.joiningDate) {
+            val fromRecord = myMemberRecord?.joiningDate?.trim().orEmpty()
+                .ifBlank { myVolunteerRecord?.joiningDate?.trim().orEmpty() }
+            if (fromRecord.isNotBlank()) fromRecord
+            else {
+                val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                userProfile.createdAt?.toDate()?.let { fmt.format(it) } ?: fmt.format(java.util.Date())
+            }
         }
         val cardType = when {
             userProfile.isAdminOrAbove -> tr("অ্যাডমিন আইডি", "Admin ID")
-            approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
+            myVolunteerRecord != null || approvedApp?.applyType == "volunteer" -> tr("স্বেচ্ছাসেবক আইডি", "Volunteer ID")
             else -> tr("সাংগঠনিক সদস্য আইডি", "Org Member ID")
         }
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val effectiveDob = userProfile.dateOfBirth.ifBlank {
-            com.example.core.IdCardSignatureStore.loadDateOfBirthOverride(context, userProfile.uid)
-        }
+        val effectiveDob = com.example.core.IdCardSignatureStore
+            .loadDateOfBirthOverride(context, userProfile.uid)
+            .ifBlank { userProfile.dateOfBirth.ifBlank { myMemberRecord?.dateOfBirth.orEmpty() } }
+        val effectiveAddress = com.example.core.IdCardSignatureStore
+            .loadAddressOverride(context, userProfile.uid)
+            .ifBlank { userProfile.address.ifBlank { myMemberRecord?.address.orEmpty().ifBlank { approvedApp?.address.orEmpty() } } }
+        val effectiveIssueDate = com.example.core.IdCardSignatureStore
+            .loadIssueDateOverride(context, userProfile.uid)
+            .ifBlank { defaultJoinedDate }
         DigitalIdCardDialog(
             name = userProfile.name,
             roleOrPosition = userProfile.officialPosition.ifBlank {
-                if (approvedApp?.applyType == "volunteer") tr("সক্রিয় স্বেচ্ছাসেবক", "Active Volunteer")
-                else tr("কার্যকরী সদস্য", "Active Member")
+                myMemberRecord?.position?.ifBlank { "" }
+                    ?: myVolunteerRecord?.badgeLevel?.ifBlank { "" }
+                    ?: if (approvedApp?.applyType == "volunteer") tr("সক্রিয় স্বেচ্ছাসেবক", "Active Volunteer")
+                    else tr("কার্যকরী সদস্য", "Active Member")
             },
             bloodGroup = userProfile.bloodGroup,
             phone = userProfile.phone,
             memberCode = userProfile.uid,
             photoUrl = userProfile.photoURL,
             statusLabel = if (userProfile.status == "active") tr("সক্রিয়", "Active") else tr("নিষ্ক্রিয়", "Inactive"),
-            extraLine = approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
+            extraLine = myVolunteerRecord?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }
+                ?: approvedApp?.skills?.takeIf { it.isNotBlank() }?.let { "${tr("দক্ষতা", "Skills")}: $it" }.orEmpty(),
             email = userProfile.email,
             dateOfBirth = effectiveDob,
-            address = userProfile.address.ifBlank { approvedApp?.address.orEmpty() },
-            joiningDate = joinedDate,
+            address = effectiveAddress,
+            joiningDate = effectiveIssueDate,
             cardTypeLabel = cardType,
             orgName = orgConfig.name,
             orgTagline = orgConfig.tagline,

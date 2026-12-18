@@ -38,18 +38,30 @@ data class DigitalIdCardData(
     val qrPayload: String
         get() = buildString {
             append("CUMILLA_SHEBA_ID_V2")
-            append("|ID:").append(memberCode.trim())
+            append("|ID:").append(memberCode.trim().ifBlank { displayIdCode })
             append("|CODE:").append(displayIdCode)
-            append("|NAME:").append(name.trim())
-            append("|ROLE:").append(roleOrPosition.trim())
+            append("|NAME:").append(name.trim().ifBlank { "Member" })
+            append("|ROLE:").append(roleOrPosition.trim().ifBlank { "Member" })
             if (formattedDateOfBirth.isNotBlank()) append("|DOB:").append(formattedDateOfBirth)
             if (email.isNotBlank()) append("|EMAIL:").append(email.trim())
             if (bloodGroup.isNotBlank()) append("|BG:").append(bloodGroup.trim())
             if (phone.isNotBlank()) append("|PHONE:").append(phone.trim())
-            if (address.isNotBlank()) append("|ADDR:").append(address.trim())
+            if (address.isNotBlank()) append("|ADDR:").append(address.trim().take(80))
             if (joiningDate.isNotBlank()) append("|JOIN:").append(joiningDate.trim())
-            append("|STATUS:").append(statusLabel.trim())
+            append("|STATUS:").append(statusLabel.trim().ifBlank { "Active" })
             append("|ORG:").append(orgName.trim())
+        }
+
+    val barcodePayload: String
+        get() {
+            val idPart = displayIdCode.filter { it.code in 33..126 }.ifBlank { "MS-MEMBER" }
+            val phonePart = phone.filter { it.isDigit() }.takeLast(11)
+            val datePart = joiningDate.filter { it.isDigit() }.take(8)
+            return buildString {
+                append(idPart)
+                if (phonePart.isNotBlank()) append('-').append(phonePart)
+                if (datePart.isNotBlank()) append('-').append(datePart)
+            }.take(36).ifBlank { "MS-MEMBER" }
         }
 }
 
@@ -65,6 +77,38 @@ fun formatDateOfBirthWithDayYear(raw: String): String {
         if (parsed != null) return outFormat.format(parsed)
     }
     return trimmed
+}
+
+fun formatIssueDateIso(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return ""
+    val patterns = listOf("yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy", "d-M-yyyy", "d/M/yyyy", "dd MMM yyyy", "dd MMMM yyyy")
+    val outFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.ENGLISH).apply { isLenient = false }.parse(trimmed)
+        }.getOrNull()
+        if (parsed != null) return outFormat.format(parsed)
+    }
+    return trimmed
+}
+
+fun parseIssueDateParts(raw: String): Triple<String, String, String>? {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return null
+    val patterns = listOf("yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy", "d-M-yyyy", "d/M/yyyy", "dd MMM yyyy", "dd MMMM yyyy")
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.ENGLISH).apply { isLenient = false }.parse(trimmed)
+        }.getOrNull()
+        if (parsed != null) {
+            val day = SimpleDateFormat("dd", Locale.ENGLISH).format(parsed)
+            val monthNum = SimpleDateFormat("MM", Locale.ENGLISH).format(parsed)
+            val year = SimpleDateFormat("yyyy", Locale.ENGLISH).format(parsed)
+            return Triple(day, monthNum, year)
+        }
+    }
+    return null
 }
 
 fun parseDateOfBirthParts(raw: String): Triple<String, String, String>? {
@@ -129,7 +173,10 @@ object IdCardSignatureStore {
 
     fun saveAddressOverride(context: Context, memberCode: String, address: String) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString("addr_${safeKey(memberCode)}", address.trim()).apply()
+        val clean = address.trim()
+        prefs.edit().apply {
+            if (clean.isBlank()) remove("addr_${safeKey(memberCode)}") else putString("addr_${safeKey(memberCode)}", clean)
+        }.apply()
     }
 
     fun loadDateOfBirthOverride(context: Context, memberCode: String): String {
@@ -139,7 +186,28 @@ object IdCardSignatureStore {
 
     fun saveDateOfBirthOverride(context: Context, memberCode: String, dateOfBirth: String) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString("dob_${safeKey(memberCode)}", dateOfBirth.trim()).apply()
+        val clean = dateOfBirth.trim()
+        prefs.edit().apply {
+            if (clean.isBlank()) remove("dob_${safeKey(memberCode)}") else putString("dob_${safeKey(memberCode)}", clean)
+        }.apply()
+    }
+
+    fun loadIssueDateOverride(context: Context, memberCode: String): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString("issue_${safeKey(memberCode)}", "").orEmpty()
+    }
+
+    fun saveIssueDateOverride(context: Context, memberCode: String, issueDate: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val clean = formatIssueDateIso(issueDate.trim())
+        prefs.edit().apply {
+            if (clean.isBlank()) remove("issue_${safeKey(memberCode)}") else putString("issue_${safeKey(memberCode)}", clean)
+        }.apply()
+    }
+
+    fun clearIssueDateOverride(context: Context, memberCode: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove("issue_${safeKey(memberCode)}").apply()
     }
 }
 
@@ -555,75 +623,82 @@ object IdCardArtworkRenderer {
         content: String,
         bounds: android.graphics.RectF
     ) {
-        val asciiSafe = content.filter { it.code in 32..126 }.trim().ifBlank { "MS-CUMILLA-ID" }.take(64)
-        val barPaint = android.graphics.Paint().apply {
-            color = android.graphics.Color.parseColor("#0B1320")
+        val whitePaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.WHITE
             style = android.graphics.Paint.Style.FILL
             isAntiAlias = false
         }
-        val matrix = runCatching {
-            val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 0)
-            com.google.zxing.MultiFormatWriter().encode(
-                asciiSafe,
-                com.google.zxing.BarcodeFormat.CODE_128,
-                0,
-                1,
-                hints
-            )
-        }.getOrNull()
+        canvas.drawRect(bounds, whitePaint)
 
-        if (matrix != null) {
-            var minX = matrix.width
-            var maxX = 0
-            for (x in 0 until matrix.width) {
-                if (matrix[x, 0]) {
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                }
-            }
-            if (maxX > minX) {
-                val cropW = (maxX - minX + 1).toFloat()
-                val modW = bounds.width() / cropW
-                var x = minX
-                while (x <= maxX) {
-                    if (matrix[x, 0]) {
-                        val start = x
-                        while (x <= maxX && matrix[x, 0]) x++
-                        val left = bounds.left + (start - minX) * modW
-                        val right = bounds.left + (x - minX) * modW
-                        canvas.drawRect(left, bounds.top, right, bounds.bottom, barPaint)
-                    } else {
-                        x++
-                    }
-                }
-                return
-            }
+        val asciiSafe = content
+            .filter { it.code in 33..126 }
+            .trim()
+            .take(40)
+            .ifBlank { "MS-MEMBER" }
+
+        val barPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.BLACK
+            style = android.graphics.Paint.Style.FILL
+            isAntiAlias = false
         }
 
-        // Deterministic linear barcode fallback if encoder unavailable
-        var state = asciiSafe.hashCode()
-        var x = bounds.left
-        val unit = bounds.width() / 260f
-        while (x < bounds.right) {
-            state = state * 1664525 + 1013904223
-            val barW = (((state ushr 24) and 3) + 1) * unit
-            val gapW = (((state ushr 20) and 3) + 1) * unit
-            canvas.drawRect(x, bounds.top, (x + barW).coerceAtMost(bounds.right), bounds.bottom, barPaint)
-            x += barW + gapW
+        val writer = com.google.zxing.oned.Code128Writer()
+        val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 0)
+        val matrix = runCatching {
+            writer.encode(asciiSafe, com.google.zxing.BarcodeFormat.CODE_128, 0, 1, hints)
+        }.getOrElse {
+            writer.encode("MS-MEMBER", com.google.zxing.BarcodeFormat.CODE_128, 0, 1, hints)
+        }
+
+        var minX = matrix.width
+        var maxX = -1
+        for (x in 0 until matrix.width) {
+            if (matrix[x, 0]) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+            }
+        }
+        if (maxX < minX) return
+
+        val dataModules = (maxX - minX + 1)
+        val quietModules = 12 // Exceeds ISO/IEC 15417 10X quiet zone requirement on both sides
+        val totalModules = dataModules + quietModules * 2
+        val rawModW = bounds.width() / totalModules.toFloat()
+        // Use exact integer pixel module width on high-res bitmaps to eliminate bar-width aliasing
+        val modW = if (bounds.width() >= totalModules * 2f) {
+            kotlin.math.floor(rawModW.toDouble()).toFloat().coerceAtLeast(1f)
+        } else {
+            rawModW
+        }
+        val renderedWidth = totalModules * modW
+        val startX = bounds.left + (bounds.width() - renderedWidth) / 2f + quietModules * modW
+
+        var x = minX
+        while (x <= maxX) {
+            if (matrix[x, 0]) {
+                val runStart = x
+                while (x <= maxX && matrix[x, 0]) x++
+                val left = startX + (runStart - minX) * modW
+                val right = startX + (x - minX) * modW
+                canvas.drawRect(left, bounds.top, right, bounds.bottom, barPaint)
+            } else {
+                x++
+            }
         }
     }
 
     /**
-     * Generates a razor-sharp 1D vertical linear barcode (CODE_128) spanning full container width
-     * matching the exact bottom vertical barcode in the reference ID card.
+     * Generates a genuine, scannable ZXing CODE_128 1D barcode bitmap with white background,
+     * integer-aligned bar widths, and full 12X left/right quiet zones.
      */
     fun renderPdf417BarcodeBitmap(
         content: String,
         widthPx: Int = 2400,
-        heightPx: Int = 320
+        heightPx: Int = 165
     ): Bitmap {
         val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
+        canvas.drawColor(android.graphics.Color.WHITE)
         drawLinearBarcode(canvas, content, android.graphics.RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()))
         return bmp
     }

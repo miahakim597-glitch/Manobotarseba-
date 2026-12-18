@@ -70,9 +70,13 @@ import com.example.ui.screens.DigitalIdCardDialog
 import com.example.ui.screens.joinStatusLabel
 import com.example.ui.theme.AmberWarm
 
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.ui.unit.dp
+
 @Composable
 fun AdminPeoplePane(
     initialSubTab: Int = 0,
+    isSuperAdmin: Boolean = false,
     allUsers: List<com.example.data.model.UserProfile> = emptyList(),
     members: List<OrgMember>,
     volunteers: List<Volunteer>,
@@ -84,7 +88,9 @@ fun AdminPeoplePane(
     onSaveVolunteer: (String?, String, String, String, String, String, String, String, String, String) -> Unit,
     onDeleteVolunteer: (String) -> Unit,
     onLogVolunteerAttendance: (Volunteer, String, String, Long, String) -> Unit,
-    onProcessJoinApplication: (JoinApplication, Boolean, String, String) -> Unit
+    onProcessJoinApplication: (JoinApplication, Boolean, String, String) -> Unit,
+    onCreateOrgUser: (String, String, String, String, String, String, String, String, String, String, String, String, String, List<String>, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cb -> cb(false, "") },
+    onUpdateUserRole: (String, String, List<String>, String, String) -> Unit = { _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     var peopleTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = members, 1 = volunteers, 2 = applications
@@ -98,6 +104,8 @@ fun AdminPeoplePane(
     var editingVolunteer by remember { mutableStateOf<Volunteer?>(null) }
     var showVolunteerForm by remember { mutableStateOf(false) }
     var attendanceVolunteer by remember { mutableStateOf<Volunteer?>(null) }
+    var showCreateOrgUserDialog by remember { mutableStateOf(false) }
+    var editingLinkedUserRole by remember { mutableStateOf<com.example.data.model.UserProfile?>(null) }
 
     var idCardMember by remember { mutableStateOf<OrgMember?>(null) }
     var idCardVolunteer by remember { mutableStateOf<Volunteer?>(null) }
@@ -134,6 +142,17 @@ fun AdminPeoplePane(
         }
 
         if (peopleTab != 2) {
+            AnimatedOutlinedButton(
+                text = tr("সরাসরি সংগঠন ইউজার তৈরি (ইমেইল ও পাসওয়ার্ড)", "Create Org User (Email & Password)"),
+                onClick = { showCreateOrgUserDialog = true },
+                icon = Icons.Outlined.PersonAdd,
+                filledTint = true,
+                accentColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                testTag = "admin_people_create_org_user_btn"
+            )
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
@@ -192,6 +211,7 @@ fun AdminPeoplePane(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filtered, key = { it.id }) { m ->
+                            val linkedUser = if (m.linkedUid.isNotBlank()) allUsers.firstOrNull { it.uid == m.linkedUid } else null
                             EmbossedCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -202,6 +222,13 @@ fun AdminPeoplePane(
                                         Text(m.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                         Text("${m.position} • রক্ত: ${m.bloodGroup}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                                         Text("ফোন: ${m.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if (m.linkedUid.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            StatusPill(
+                                                label = tr("অ্যাপ অ্যাকাউন্ট যুক্ত ✓", "App Account Linked ✓"),
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                        }
                                     }
                                     StatusPill(
                                         label = if (m.status == "active") "সক্রিয়" else "নিষ্ক্রিয়",
@@ -212,6 +239,11 @@ fun AdminPeoplePane(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End
                                 ) {
+                                    if (isSuperAdmin && linkedUser != null && linkedUser.uid != AppConstants.SUPER_ADMIN_UID) {
+                                        IconButton(onClick = { editingLinkedUserRole = linkedUser }) {
+                                            Icon(Icons.Outlined.AdminPanelSettings, contentDescription = tr("অ্যাকাউন্ট ও অনুমতি", "Manage Account & Role"), tint = MaterialTheme.colorScheme.secondary)
+                                        }
+                                    }
                                     IconButton(onClick = { idCardMember = m }) {
                                         Icon(Icons.Outlined.Badge, contentDescription = "QR আইডি কার্ড", tint = MaterialTheme.colorScheme.secondary)
                                     }
@@ -254,6 +286,7 @@ fun AdminPeoplePane(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filtered, key = { it.id }) { v ->
+                            val linkedUser = if (v.linkedUid.isNotBlank()) allUsers.firstOrNull { it.uid == v.linkedUid } else null
                             EmbossedCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -269,6 +302,13 @@ fun AdminPeoplePane(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
+                                        if (v.linkedUid.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            StatusPill(
+                                                label = tr("অ্যাপ অ্যাকাউন্ট যুক্ত ✓", "App Account Linked ✓"),
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                        }
                                     }
                                     StatusPill(
                                         label = if (v.status == "active") "সক্রিয়" else "নিষ্ক্রিয়",
@@ -276,6 +316,11 @@ fun AdminPeoplePane(
                                     )
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    if (isSuperAdmin && linkedUser != null && linkedUser.uid != AppConstants.SUPER_ADMIN_UID) {
+                                        IconButton(onClick = { editingLinkedUserRole = linkedUser }) {
+                                            Icon(Icons.Outlined.AdminPanelSettings, contentDescription = tr("অ্যাকাউন্ট ও অনুমতি", "Manage Account & Role"), tint = MaterialTheme.colorScheme.secondary)
+                                        }
+                                    }
                                     IconButton(onClick = { attendanceVolunteer = v }) {
                                         Icon(Icons.Outlined.EventAvailable, contentDescription = "উপস্থিতি", tint = MaterialTheme.colorScheme.primary)
                                     }
@@ -476,6 +521,27 @@ fun AdminPeoplePane(
             onConfirm = { approvedType, assignedPosition ->
                 onProcessJoinApplication(app, true, approvedType, assignedPosition)
                 reviewingApp = null
+            }
+        )
+    }
+
+    if (showCreateOrgUserDialog) {
+        CreateOrgUserDialog(
+            orgConfig = orgConfig,
+            isSuperAdmin = isSuperAdmin,
+            onDismiss = { showCreateOrgUserDialog = false },
+            onSubmit = onCreateOrgUser
+        )
+    }
+
+    editingLinkedUserRole?.let { target ->
+        UserRolePermissionDialog(
+            user = target,
+            positions = orgConfig.positions.ifEmpty { AppConstants.DEFAULT_POSITIONS },
+            onDismiss = { editingLinkedUserRole = null },
+            onSave = { role, perms, status, pos ->
+                onUpdateUserRole(target.uid, role, perms, status, pos)
+                editingLinkedUserRole = null
             }
         )
     }

@@ -42,6 +42,12 @@ data class UserProfile(
     fun canAccessOfficialIdCard(myJoinApps: List<JoinApplication> = emptyList()): Boolean =
         isAdminOrAbove || officialPosition.isNotBlank() || myJoinApps.any { it.status == "approved" }
 
+    fun isOrganizationUser(
+        myJoinApps: List<JoinApplication> = emptyList(),
+        hasMemberRecord: Boolean = false,
+        hasVolunteerRecord: Boolean = false
+    ): Boolean = canAccessOfficialIdCard(myJoinApps) || hasMemberRecord || hasVolunteerRecord
+
     fun hasPermission(perm: String): Boolean =
         isSuperAdmin || (isAdminOrAbove && permissions.contains(perm))
 }
