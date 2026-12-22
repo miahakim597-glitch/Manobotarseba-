@@ -189,7 +189,7 @@ object QrAndPdfGenerator {
     }
 
     /**
-     * Exports separate Print-Ready True-4K (4096 x 2583 px, ~1215 DPI at exact CR80 85.60 x 53.98 mm
+     * Exports separate Print-Ready True-4K (4096 x 2616 px, ~1253 DPI at exact 83 × 53 mm
      * physical metadata embedded in PNG pHYs chunk) Front and Back ID card PNGs to Downloads and opens share sheet.
      */
     suspend fun shareIdCardHdPng(
@@ -222,9 +222,9 @@ object QrAndPdfGenerator {
             )
             if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
             val dir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val frontFile = File(dir, "id_card_${data.displayIdCode}_front_4k_cr80.png")
-            val backFile = File(dir, "id_card_${data.displayIdCode}_back_4k_cr80.png")
-            val printDpi = Math.round(targetW / (85.60 / 25.4)).toInt()
+            val frontFile = File(dir, "id_card_${data.displayIdCode}_front_4k_83x53mm.png")
+            val backFile = File(dir, "id_card_${data.displayIdCode}_back_4k_83x53mm.png")
+            val printDpi = Math.round(targetW / (CARD_WIDTH_MM / 25.4)).toInt()
             saveBitmapAsPrintPngWithDpi(frontBmp, frontFile, dpi = printDpi)
             saveBitmapAsPrintPngWithDpi(backBmp, backFile, dpi = printDpi)
             frontBmp.recycle()
@@ -238,7 +238,7 @@ object QrAndPdfGenerator {
         val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "image/png"
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — অফিশিয়াল আইডি কার্ড (4K CR80 Print)")
+            putExtra(Intent.EXTRA_SUBJECT, "${data.name} — অফিশিয়াল আইডি কার্ড (4K 83×53 mm Print)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(shareIntent, "সামনে ও পিছনের 4K প্রিন্ট PNG শেয়ার / সেভ করুন")
@@ -278,8 +278,8 @@ object QrAndPdfGenerator {
             if (watermarkBitmap != null && watermarkBitmap !== logoBitmap) watermarkBitmap.recycle()
             val dir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
             val sideTag = if (isFront) "front" else "back"
-            val outFile = File(dir, "id_card_${data.displayIdCode}_${sideTag}_4k_cr80.png")
-            val printDpi = Math.round(targetW / (85.60 / 25.4)).toInt()
+            val outFile = File(dir, "id_card_${data.displayIdCode}_${sideTag}_4k_83x53mm.png")
+            val printDpi = Math.round(targetW / (CARD_WIDTH_MM / 25.4)).toInt()
             saveBitmapAsPrintPngWithDpi(cardBmp, outFile, dpi = printDpi)
             cardBmp.recycle()
             val savedDownload = saveFileToDownloads(context, outFile, "image/png")
@@ -287,7 +287,7 @@ object QrAndPdfGenerator {
         }
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val sideTitle = if (isFront) "সামনের দিক (Front 4K CR80)" else "পিছনের দিক (Back 4K CR80)"
+        val sideTitle = if (isFront) "সামনের দিক (Front 4K 83×53 mm)" else "পিছনের দিক (Back 4K 83×53 mm)"
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -307,11 +307,14 @@ object QrAndPdfGenerator {
         return IdCardExportResult(savedToDownloads = saved, fileNames = listOf(file.name))
     }
 
-    private const val BD_NID_ASPECT_RATIO = 85.60f / 53.98f
+    private const val CARD_WIDTH_MM = 83.0
+    private const val CARD_HEIGHT_MM = 53.0
+    private const val BD_NID_ASPECT_RATIO = (CARD_WIDTH_MM / CARD_HEIGHT_MM).toFloat()
 
     /**
      * Generates a single unified 1-page Print-Ready 4K Vector PDF containing BOTH Front Side (top)
-     * and Back Side (bottom) stacked cleanly vertically (exact CR80 85.60 x 53.98 mm ratio).
+     * and Back Side (bottom) stacked cleanly vertically at exact 1:1 physical print size (83 × 53 mm)
+     * on standard A4 paper (100% / Actual Size print fits a 54 × 84 mm card holder).
      * Draws typography, borders, QR code, CODE_128 barcode, #2 Admin signature, and blue seal
      * directly onto the PDF Canvas as infinite-resolution vector paths & text, and saves to Downloads.
      */
@@ -325,10 +328,10 @@ object QrAndPdfGenerator {
             val logoBitmap = loadLogoBitmap(context)
             val watermarkBitmap = loadCenterWatermarkLogoBitmap(context)
             val dir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val outFile = File(dir, "id_card_${data.displayIdCode}_both_sides_4k.pdf")
+            val outFile = File(dir, "id_card_${data.displayIdCode}_both_sides_83x53mm_4k.pdf")
 
             val doc = PdfDocument()
-            // Standard A4 portrait page (595 x 842 pt) holding Front (top) + Back (bottom) vertically
+            // Standard A4 portrait page (595 x 842 pt) holding Front (top) + Back (bottom) vertically at 1:1 83×53 mm
             val pageW = 595
             val pageH = 842
             val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, 1).create()
@@ -338,15 +341,22 @@ object QrAndPdfGenerator {
 
             val baseW = 1520f
             val baseH = baseW / BD_NID_ASPECT_RATIO
-            val cardW = 508f
-            val cardH = cardW / BD_NID_ASPECT_RATIO // 320.32 pt
+            val ptPerMm = 72f / 25.4f
+            val cardW = (CARD_WIDTH_MM * ptPerMm).toFloat() // 235.28 pt = exact 83 mm
+            val cardH = (CARD_HEIGHT_MM * ptPerMm).toFloat() // 150.24 pt = exact 53 mm
             val cardLeft = (pageW - cardW) / 2f
             val cardScale = cardW / baseW
             val cardBounds = RectF(0f, 0f, baseW, baseH)
 
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = Color.parseColor("#0B1320")
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
             val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 color = Color.parseColor("#0F172A")
-                textSize = 12.5f
+                textSize = 11.5f
                 typeface = Typeface.DEFAULT_BOLD
                 textAlign = Paint.Align.CENTER
             }
@@ -356,10 +366,25 @@ object QrAndPdfGenerator {
                 typeface = Typeface.DEFAULT
                 textAlign = Paint.Align.CENTER
             }
+            val cutGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                style = Paint.Style.STROKE
+                strokeWidth = 0.6f
+                pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 3f), 0f)
+            }
 
-            // Front Side (Top Half)
-            val frontTop = 52f
-            canvas.drawText("সামনের দিক • FRONT SIDE (85.60 × 53.98 mm)", pageW / 2f, 38f, sectionPaint)
+            canvas.drawText("${data.orgName} — অফিশিয়াল আইডি কার্ড (83 × 53 mm)", pageW / 2f, 64f, titlePaint)
+            canvas.drawText(
+                "সঠিক মাপে প্রিন্ট করতে A4 পেপারে 100% / Actual Size সিলেক্ট করুন • 54×84 mm কার্ড হোল্ডারের উপযোগী",
+                pageW / 2f,
+                84f,
+                footerPaint
+            )
+
+            // Front Side (Exact 83 × 53 mm)
+            val frontTop = 160f
+            canvas.drawText("সামনের দিক • FRONT SIDE (83 × 53 mm)", pageW / 2f, frontTop - 16f, sectionPaint)
+            canvas.drawRect(cardLeft - 3f, frontTop - 3f, cardLeft + cardW + 3f, frontTop + cardH + 3f, cutGuidePaint)
             canvas.save()
             canvas.translate(cardLeft, frontTop)
             canvas.scale(cardScale, cardScale)
@@ -373,9 +398,10 @@ object QrAndPdfGenerator {
             )
             canvas.restore()
 
-            // Back Side (Bottom Half — Stacked Vertically, Separate & Clear)
-            val backTop = 426f
-            canvas.drawText("পিছনের দিক • BACK SIDE (85.60 × 53.98 mm)", pageW / 2f, 412f, sectionPaint)
+            // Back Side (Exact 83 × 53 mm — Stacked Vertically, Separate & Clear)
+            val backTop = 396f
+            canvas.drawText("পিছনের দিক • BACK SIDE (83 × 53 mm)", pageW / 2f, backTop - 16f, sectionPaint)
+            canvas.drawRect(cardLeft - 3f, backTop - 3f, cardLeft + cardW + 3f, backTop + cardH + 3f, cutGuidePaint)
             canvas.save()
             canvas.translate(cardLeft, backTop)
             canvas.scale(cardScale, cardScale)
@@ -390,9 +416,9 @@ object QrAndPdfGenerator {
             canvas.restore()
 
             canvas.drawText(
-                "${data.appTitle} • ${data.orgName} • ID: ${data.displayIdCode} • 4K Vector Print PDF (CR80)",
+                "${data.appTitle} • ${data.orgName} • ID: ${data.displayIdCode} • 4K Vector Print PDF (83 × 53 mm)",
                 pageW / 2f,
-                784f,
+                770f,
                 footerPaint
             )
 
@@ -448,7 +474,7 @@ object QrAndPdfGenerator {
 
     /**
      * Writes a PNG file with an embedded ISO `pHYs` chunk specifying exact pixels-per-meter
-     * for [dpi] (default 600 DPI -> exact 85.60 x 53.98 mm print dimensions for 2022 x 1275 px).
+     * for [dpi] (default 600 DPI -> exact 83 × 53 mm print dimensions).
      */
     private fun saveBitmapAsPrintPngWithDpi(bitmap: Bitmap, outFile: File, dpi: Int) {
         val rawStream = java.io.ByteArrayOutputStream()
@@ -494,7 +520,7 @@ object QrAndPdfGenerator {
         signatureBitmap: Bitmap?,
         outWidthPx: Int = 4096
     ): Bitmap {
-        // True 4K DCI Print-Ready output (4096 x 2583 px, ~1215 DPI at CR80 85.60 x 53.98 mm)
+        // True 4K DCI Print-Ready output (4096 x 2616 px, ~1253 DPI at exact 83 × 53 mm)
         val outW = outWidthPx
         val outH = Math.round(outWidthPx / BD_NID_ASPECT_RATIO)
         val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)

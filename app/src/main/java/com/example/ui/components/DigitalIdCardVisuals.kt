@@ -103,7 +103,7 @@ private val IdInk = Color(0xFF0B1320)
 private val IdMuted = Color(0xFF1E293B)
 private val IdBorder = Color(0xFFB5C4D4)
 
-private const val BD_NID_ASPECT_RATIO = 85.60f / 53.98f // Exact ISO CR-80 ratio (1.5858)
+private const val BD_NID_ASPECT_RATIO = 83f / 53f // Exact 83 × 53 mm ratio (1.5660)
 
 @Composable
 fun IdCardFrontView(

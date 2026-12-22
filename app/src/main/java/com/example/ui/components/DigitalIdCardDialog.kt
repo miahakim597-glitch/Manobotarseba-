@@ -417,7 +417,7 @@ fun TwoSidedDigitalIdCardDialog(
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = primary)
                         Spacer(modifier = Modifier.size(8.dp))
                         Text(
-                            tr("4K প্রিন্ট-রেডি CR80 আইডি কার্ড প্রস্তুত হচ্ছে...", "Rendering 4K print-ready CR80 ID card..."),
+                            tr("4K প্রিন্ট-রেডি 83×53 mm আইডি কার্ড প্রস্তুত হচ্ছে...", "Rendering 4K print-ready 83×53 mm ID card..."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -458,7 +458,7 @@ fun TwoSidedDigitalIdCardDialog(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = tr("মাপ: 85.60 × 53.98 mm (4K CR80 Print Ready)", "Size: 85.60 × 53.98 mm (4K CR80 Print Ready)"),
+                                text = tr("মাপ: 83 × 53 mm (4K Print Ready)", "Size: 83 × 53 mm (4K Print Ready)"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = primary
                             )
@@ -492,7 +492,7 @@ fun TwoSidedDigitalIdCardDialog(
                     } else {
                         val (frontBmp, backBmp) = pair
                         Text(
-                            text = tr("সামনের দিক • Front Side (85.60 × 53.98 mm)", "Front Side (85.60 × 53.98 mm)"),
+                            text = tr("সামনের দিক • Front Side (83 × 53 mm)", "Front Side (83 × 53 mm)"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = primary
                         )
@@ -535,7 +535,7 @@ fun TwoSidedDigitalIdCardDialog(
                         )
 
                         Text(
-                            text = tr("পেছনের দিক • Back Side (85.60 × 53.98 mm)", "Back Side (85.60 × 53.98 mm)"),
+                            text = tr("পেছনের দিক • Back Side (83 × 53 mm)", "Back Side (83 × 53 mm)"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = secondary
                         )
