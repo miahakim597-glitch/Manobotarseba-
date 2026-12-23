@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Bloodtype
@@ -95,7 +96,8 @@ fun HomeScreen(
     isOrgUser: Boolean = false,
     myMemberRecord: OrgMember? = null,
     myVolunteerRecord: Volunteer? = null,
-    onOpenOrgPortal: () -> Unit = {}
+    onOpenOrgPortal: () -> Unit = {},
+    onOpenHelpPosts: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showHomeIdCardDialog by remember { mutableStateOf(false) }
@@ -340,6 +342,48 @@ fun HomeScreen(
                     onClick = { if (effectiveIsOrgUser) onOpenOrgPortal() else onOpenJoinApply() },
                     modifier = Modifier.weight(1f)
                 )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            EmbossedCard(
+                onClick = onOpenHelpPosts,
+                containerColor = primary.copy(alpha = 0.08f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = primary
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddPhotoAlternate,
+                                contentDescription = tr("সহায়তার ছবি পোস্ট", "Help Photo Posts"),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("সহায়তার ছবি পোস্ট করুন ও দেখুন", "Post & Browse Help Photos"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = onSurface
+                        )
+                        Text(
+                            text = tr(
+                                "ছবি, সমস্যা ও নম্বর দিন—সবাই দেখে সরাসরি কল করে সাহায্য করতে পারবে",
+                                "Share a photo, problem & phone number so others can call and help"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 

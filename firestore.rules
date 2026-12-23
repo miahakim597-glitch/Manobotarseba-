@@ -380,6 +380,23 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidHelpPost(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             isOptionalString(data, 'authorPhotoUrl', 200000) &&
+             isOptionalString(data, 'title', 160) &&
+             data.problemDescription is string && data.problemDescription.size() >= 1 && data.problemDescription.size() <= 2000 &&
+             data.contactPhone is string && data.contactPhone.size() >= 3 && data.contactPhone.size() <= 30 &&
+             isOptionalString(data, 'location', 200) &&
+             data.category in ['medical', 'food', 'financial', 'education', 'shelter', 'emergency', 'general'] &&
+             data.urgency in ['normal', 'urgent', 'critical'] &&
+             isOptionalString(data, 'imageUrl', 200000) &&
+             data.status in ['open', 'helped'] &&
+             isOrgMatch(data) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     match /users/{uid} {
@@ -706,6 +723,22 @@ service cloud.firestore {
                        incoming().organizationId == existing().organizationId;
       allow delete: if isValidId(beneficiaryId) &&
                        (isSuperAdmin() || hasPermission('manage_services') || hasPermission('manage_activities') || hasPermission('manage_members'));
+    }
+
+    match /help_posts/{postId} {
+      allow get: if isValidId(postId) && isOrgMatch(existing());
+      allow list: if isOrgMatch(existing());
+      allow create: if isSignedIn() && isValidId(postId) && isActiveMember() &&
+                       isValidHelpPost(incoming()) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().status == 'open';
+      allow update: if isSignedIn() && isValidId(postId) && isValidHelpPost(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().organizationId == existing().organizationId &&
+                       (existing().authorUid == request.auth.uid || isSuperAdmin() || hasPermission('manage_services') || hasPermission('manage_activities'));
+      allow delete: if isSignedIn() && isValidId(postId) && isOrgMatch(existing()) &&
+                       (existing().authorUid == request.auth.uid || isSuperAdmin() || hasPermission('manage_services') || hasPermission('manage_activities'));
     }
   }
 }

@@ -13,6 +13,7 @@ import com.example.data.model.BloodRequest
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.example.data.model.EmergencyHelpline
+import com.example.data.model.HelpPost
 import com.example.data.model.HumanitarianActivity
 import com.example.data.model.JoinApplication
 import com.example.data.model.MemberContribution
@@ -124,6 +125,7 @@ class MainUserViewModel(
     val activities: StateFlow<UiState<List<HumanitarianActivity>>> = orgRepo.observeActivities().toUiStateFlow()
     val notices: StateFlow<UiState<List<NoticeItem>>> = orgRepo.observeNotices().toUiStateFlow()
     val helplines: StateFlow<UiState<List<EmergencyHelpline>>> = orgRepo.observeHelplines().toUiStateFlow()
+    val helpPosts: StateFlow<UiState<List<HelpPost>>> = orgRepo.observeHelpPosts().toUiStateFlow()
 
     // Authenticated member-only streams
     val myServiceRequests: StateFlow<UiState<List<ServiceRequest>>> =
@@ -610,6 +612,78 @@ class MainUserViewModel(
                 onSuccess()
             }.onFailure {
                 _actionStatus.value = it.toBengaliErrorMessage()
+            }
+        }
+    }
+
+    fun submitHelpPost(
+        postId: String?,
+        title: String,
+        problemDescription: String,
+        contactPhone: String,
+        location: String,
+        category: String,
+        urgency: String,
+        imageUrl: String,
+        status: String = "open",
+        onError: () -> Unit = {},
+        onSuccess: () -> Unit
+    ) {
+        val profile = (userProfile.value as? UiState.Success)?.data ?: run {
+            _actionStatus.value = "পোস্ট করার জন্য অনুগ্রহ করে লগইন করুন।"
+            onError()
+            return
+        }
+        viewModelScope.launch {
+            val res = orgRepo.saveHelpPost(
+                postId = postId,
+                authorName = profile.name,
+                authorPhotoUrl = profile.photoURL,
+                title = title,
+                problemDescription = problemDescription,
+                contactPhone = contactPhone,
+                location = location,
+                category = category,
+                urgency = urgency,
+                imageUrl = imageUrl,
+                status = status
+            )
+            res.onSuccess {
+                _actionStatus.value = if (postId.isNullOrBlank()) {
+                    "আপনার সহায়তার পোস্টটি সফলভাবে প্রকাশিত হয়েছে!"
+                } else {
+                    "পোস্টটি সফলভাবে হালনাগাদ হয়েছে।"
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+                onError()
+            }
+        }
+    }
+
+    fun updateHelpPostStatus(postId: String, newStatus: String) {
+        viewModelScope.launch {
+            val res = orgRepo.updateHelpPostStatus(postId, newStatus)
+            res.onSuccess {
+                _actionStatus.value = if (newStatus == "helped") {
+                    "পোস্টটি 'সাহায্য সম্পন্ন' হিসেবে চিহ্নিত হয়েছে।"
+                } else {
+                    "পোস্টটি পুনরায় 'চলমান' হিসেবে চালু হয়েছে।"
+                }
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
+            }
+        }
+    }
+
+    fun deleteHelpPost(postId: String) {
+        viewModelScope.launch {
+            val res = orgRepo.deleteHelpPost(postId)
+            res.onSuccess {
+                _actionStatus.value = "সহায়তার পোস্টটি মুছে ফেলা হয়েছে।"
+            }.onFailure { err ->
+                _actionStatus.value = err.toBengaliErrorMessage()
             }
         }
     }

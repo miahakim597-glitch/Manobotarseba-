@@ -326,6 +326,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "tagline", "positions", "imageUploadMode", "updatedAt"]
+    },
+    "HelpPost": {
+      "title": "HelpPost",
+      "description": "Community help request post with photo, problem description, and contact phone for direct assistance calls.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "problemDescription": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "location": { "type": "string" },
+        "category": { "type": "string", "enum": ["medical", "food", "financial", "education", "shelter", "emergency", "general"] },
+        "urgency": { "type": "string", "enum": ["normal", "urgent", "critical"] },
+        "imageUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "helped"] },
+        "organizationId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "problemDescription", "contactPhone", "category", "urgency", "status", "organizationId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -346,6 +368,7 @@
     "/conversations/{conversationId}": { "schema": { "$ref": "#/entities/Conversation" }, "description": "One-to-one member conversations." },
     "/conversations/{conversationId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Messages within a conversation." },
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "In-app notifications." },
-    "/organizations/{orgId}": { "schema": { "$ref": "#/entities/OrganizationConfig" }, "description": "Organization positions and image upload settings." }
+    "/organizations/{orgId}": { "schema": { "$ref": "#/entities/OrganizationConfig" }, "description": "Organization positions and image upload settings." },
+    "/help_posts/{postId}": { "schema": { "$ref": "#/entities/HelpPost" }, "description": "Community help photo posts visible to everyone." }
   }
 }

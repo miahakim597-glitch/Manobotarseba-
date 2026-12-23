@@ -7,6 +7,7 @@ import com.example.data.model.AppNotification
 import com.example.data.model.BloodDonor
 import com.example.data.model.BloodRequest
 import com.example.data.model.EmergencyHelpline
+import com.example.data.model.HelpPost
 import com.example.data.model.HumanitarianActivity
 import com.example.data.model.JoinApplication
 import com.example.data.model.MemberDirectoryEntry
@@ -163,6 +164,12 @@ class OrganizationRepository(
         observePublicOrgCollection<EmergencyHelpline>(
             collection = "emergency_helplines",
             postSort = { list -> list.sortedWith(compareBy<EmergencyHelpline> { it.category }.thenBy { it.title }) }
+        )
+
+    fun observeHelpPosts(): Flow<List<HelpPost>> =
+        observePublicOrgCollection<HelpPost>(
+            collection = "help_posts",
+            postSort = { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
         )
 
     fun observeMyJoinApplications(uid: String): Flow<List<JoinApplication>> =
@@ -828,6 +835,144 @@ class OrganizationRepository(
 
     suspend fun deleteJoinApplication(appId: String): Result<Unit> {
         val path = "join_applications/$appId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveHelpPost(
+        postId: String?,
+        authorName: String,
+        authorPhotoUrl: String,
+        title: String,
+        problemDescription: String,
+        contactPhone: String,
+        location: String,
+        category: String,
+        urgency: String,
+        imageUrl: String,
+        status: String = "open"
+    ): Result<Unit> {
+        val isNew = postId.isNullOrBlank()
+        val ref = if (isNew) db.collection("help_posts").document()
+        else db.collection("help_posts").document(postId!!)
+        return try {
+            val uid = requireUid()
+            val cleanDesc = problemDescription.trim().take(2000)
+            require(cleanDesc.isNotBlank()) { "কী সমস্যা হয়েছে তা লিখুন।" }
+            val cleanPhone = contactPhone.trim().take(30)
+            require(cleanPhone.length >= 3) { "সঠিক মোবাইল নম্বর দিন।" }
+            val cleanName = authorName.trim().take(100).ifBlank { "সদস্য" }
+            val cleanTitle = title.trim().take(160)
+            val cleanLocation = location.trim().take(200)
+            val allowedCategories = setOf("medical", "food", "financial", "education", "shelter", "emergency", "general")
+            val safeCategory = if (category in allowedCategories) category else "general"
+            val allowedUrgencies = setOf("normal", "urgent", "critical")
+            val safeUrgency = if (urgency in allowedUrgencies) urgency else "urgent"
+            val safeStatus = if (status == "helped") "helped" else "open"
+            val trimmedImg = imageUrl.trim()
+            val safeImageUrl = when {
+                trimmedImg.isBlank() -> null
+                trimmedImg.length <= 195_000 -> trimmedImg
+                else -> com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(trimmedImg).takeIf { it.isNotBlank() && it.length <= 195_000 }
+            }
+            val trimmedAuthorPhoto = authorPhotoUrl.trim()
+            val safeAuthorPhoto = when {
+                trimmedAuthorPhoto.isBlank() -> null
+                trimmedAuthorPhoto.startsWith("https://") && trimmedAuthorPhoto.length <= 195_000 -> trimmedAuthorPhoto
+                trimmedAuthorPhoto.length <= 45_000 -> trimmedAuthorPhoto
+                else -> null
+            }
+
+            if (isNew) {
+                val payload = filterNonNullMap(
+                    "authorUid" to uid,
+                    "authorName" to cleanName,
+                    "authorPhotoUrl" to safeAuthorPhoto,
+                    "title" to cleanTitle.ifBlank { null },
+                    "problemDescription" to cleanDesc,
+                    "contactPhone" to cleanPhone,
+                    "location" to cleanLocation.ifBlank { null },
+                    "category" to safeCategory,
+                    "urgency" to safeUrgency,
+                    "imageUrl" to safeImageUrl,
+                    "status" to "open",
+                    "organizationId" to AppConstants.ORGANIZATION_ID,
+                    "createdAt" to serverTs(),
+                    "updatedAt" to serverTs()
+                )
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && safeImageUrl?.startsWith("data:image/") == true) {
+                        val shortPhoto = com.example.data.media.AppMediaContextHolder.toShortPersistentUrlIfPossible(safeImageUrl)
+                        val fb = payload.toMutableMap().apply {
+                            if (shortPhoto.isNotBlank() && shortPhoto.length <= 195_000) put("imageUrl", shortPhoto) else remove("imageUrl")
+                        }
+                        ref.set(fb).await()
+                    } else throw e
+                }
+                if (safeUrgency == "critical" || safeUrgency == "urgent") {
+                    runCatching {
+                        createNotification(
+                            targetUid = "all_members",
+                            senderUid = uid,
+                            title = if (safeUrgency == "critical") "অতি জরুরি সহায়তার পোস্ট!" else "নতুন সহায়তার অনুরোধ",
+                            body = "${cleanTitle.ifBlank { cleanDesc.take(80) }} — যোগাযোগ: $cleanPhone",
+                            type = "service_update",
+                            referenceId = ref.id
+                        )
+                    }
+                }
+            } else {
+                val updates = LinkedHashMap<String, Any?>().apply {
+                    put("title", cleanTitle)
+                    put("problemDescription", cleanDesc)
+                    put("contactPhone", cleanPhone)
+                    put("location", cleanLocation)
+                    put("category", safeCategory)
+                    put("urgency", safeUrgency)
+                    put("imageUrl", safeImageUrl.orEmpty())
+                    put("status", safeStatus)
+                    put("updatedAt", serverTs())
+                }.filterValues { it != null }.mapValues { it.value!! }
+                ref.update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateHelpPostStatus(postId: String, newStatus: String): Result<Unit> {
+        val path = "help_posts/$postId"
+        return try {
+            requireUid()
+            val safeStatus = if (newStatus == "helped") "helped" else "open"
+            db.document(path).update(
+                mapOf("status" to safeStatus, "updatedAt" to serverTs())
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHelpPost(postId: String): Result<Unit> {
+        val path = "help_posts/$postId"
         return try {
             requireUid()
             db.document(path).delete().await()

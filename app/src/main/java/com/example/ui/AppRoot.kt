@@ -24,20 +24,27 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -86,9 +93,11 @@ import com.example.ui.components.BengaliEmptyState
 import com.example.ui.components.OrgTopHeader
 import com.example.ui.screens.ActivitiesScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.HelpPostsScreen
 import com.example.ui.screens.HelplinesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.JoinApplicationDialog
+import com.example.ui.screens.MenuDashboardScreen
 import com.example.ui.screens.MessagingHubScreen
 import com.example.ui.screens.NoticesScreen
 import com.example.ui.screens.NotificationsScreen
@@ -107,7 +116,9 @@ object AppRoutes {
     const val ROUTE_SERVICES = "services"
     const val ROUTE_ACTIVITIES = "activities"
     const val ROUTE_NOTICES = "notices"
+    const val ROUTE_MENU = "menu"
     const val ROUTE_PROFILE = "profile"
+    const val ROUTE_HELP_POSTS = "help_posts"
     const val ROUTE_NOTIFICATIONS = "notifications"
     const val ROUTE_MESSAGES = "messages"
     const val ROUTE_HELPLINES = "helplines"
@@ -130,7 +141,7 @@ private val MAIN_TABS = listOf(
     BottomNavTab(AppRoutes.ROUTE_SERVICES, "সেবা", "Services", Icons.Filled.MedicalServices, Icons.Outlined.MedicalServices),
     BottomNavTab(AppRoutes.ROUTE_ACTIVITIES, "কার্যক্রম", "Activities", Icons.Filled.VolunteerActivism, Icons.Outlined.VolunteerActivism),
     BottomNavTab(AppRoutes.ROUTE_NOTICES, "নোটিশ", "Notices", Icons.Filled.Campaign, Icons.Outlined.Campaign),
-    BottomNavTab(AppRoutes.ROUTE_PROFILE, "প্রোফাইল", "Profile", Icons.Filled.Person, Icons.Outlined.Person)
+    BottomNavTab(AppRoutes.ROUTE_MENU, "মেনু", "Menu", Icons.Filled.Menu, Icons.Outlined.Menu)
 )
 
 @Composable
@@ -183,6 +194,7 @@ fun AppRoot() {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainAppShell(
     currentUserId: String?,
@@ -207,6 +219,7 @@ private fun MainAppShell(
     val activitiesState by userVm.activities.collectAsStateWithLifecycle()
     val noticesState by userVm.notices.collectAsStateWithLifecycle()
     val helplinesState by userVm.helplines.collectAsStateWithLifecycle()
+    val helpPostsState by userVm.helpPosts.collectAsStateWithLifecycle()
     val memberDirectoryState by userVm.memberDirectory.collectAsStateWithLifecycle()
     val myContributionsState by userVm.myContributions.collectAsStateWithLifecycle()
     val myJoinApplicationsState by userVm.myJoinApplications.collectAsStateWithLifecycle()
@@ -413,7 +426,7 @@ private fun MainAppShell(
                             if (isLoggedIn) navController.navigate(AppRoutes.ROUTE_MESSAGES)
                             else openAuth(false)
                         },
-                        onProfileClick = { navigateToTab(AppRoutes.ROUTE_PROFILE) },
+                        onProfileClick = { navController.navigate(AppRoutes.ROUTE_PROFILE) { launchSingleTop = true } },
                         onLoginClick = { openAuth(false) }
                     )
                 }
@@ -530,7 +543,7 @@ private fun MainAppShell(
                                         if (isLoggedIn) navController.navigate(AppRoutes.ROUTE_MESSAGES)
                                         else openAuth(false)
                                     },
-                                    onOpenProfile = { navigateToTab(AppRoutes.ROUTE_PROFILE) },
+                                    onOpenProfile = { navController.navigate(AppRoutes.ROUTE_PROFILE) { launchSingleTop = true } },
                                     onOpenHelplines = { navController.navigate(AppRoutes.ROUTE_HELPLINES) },
                                     onOpenJoinApply = {
                                         if (isLoggedIn) showHomeJoinDialog = true
@@ -554,6 +567,9 @@ private fun MainAppShell(
                                         } else {
                                             openAuth(false)
                                         }
+                                    },
+                                    onOpenHelpPosts = {
+                                        navController.navigate(AppRoutes.ROUTE_HELP_POSTS) { launchSingleTop = true }
                                     }
                                 )
                             }
@@ -607,37 +623,68 @@ private fun MainAppShell(
                                 )
                             }
 
-                            composable(AppRoutes.ROUTE_PROFILE) {
-                                ProfileScreen(
+                            composable(AppRoutes.ROUTE_MENU) {
+                                val openPostsCount = (helpPostsState as? UiState.Success)?.data?.count { it.status == "open" } ?: 0
+                                MenuDashboardScreen(
                                     isLoggedIn = isLoggedIn,
-                                    userProfileState = userProfileState,
+                                    userProfile = profile,
                                     orgConfig = orgConfig,
-                                    myContributionsState = myContributionsState,
-                                    myJoinApplicationsState = myJoinApplicationsState,
-                                    notificationsEnabled = notificationsEnabled,
-                                    hasSystemPermission = hasSystemPermission,
-                                    onToggleNotifications = ::toggleNotifications,
-                                    onOpenLogin = { openAuth(false) },
-                                    onOpenRegister = { openAuth(true) },
-                                    onUpdateProfile = { name, phone, photo, bg, addr, dob, onErr, onDone ->
-                                        userVm.updateOwnProfile(name, phone, photo, bg, addr, dob, onError = onErr, onSuccess = onDone)
-                                    },
-                                    onSubmitJoinApplication = userVm::submitJoinApplication,
-                                    onDeleteJoinApplication = userVm::deleteMyJoinApplication,
-                                    onOpenAdminPanel = {
-                                        if (profile?.isAdminOrAbove == true) {
-                                            navController.navigate(AppRoutes.ROUTE_ADMIN)
-                                        }
-                                    },
-                                    hasEmailPasswordProvider = authViewModel.hasEmailPasswordProvider(),
-                                    onChangePassword = authViewModel::changePassword,
-                                    onSendPasswordReset = authViewModel::sendPasswordReset,
-                                    onRetryProfile = userVm::retryProfileSync,
+                                    isOrgUser = isOrgUser,
+                                    myJoinApplications = myJoinApps,
                                     myMemberRecord = myMemberRecord,
                                     myVolunteerRecord = myVolunteerRecord,
+                                    openHelpPostsCount = openPostsCount,
+                                    unreadNotificationsCount = unreadCount,
+                                    notificationsEnabled = notificationsEnabled,
+                                    hasSystemPermission = hasSystemPermission,
+                                    hasEmailPasswordProvider = authViewModel.hasEmailPasswordProvider(),
+                                    onToggleNotifications = ::toggleNotifications,
+                                    onChangePassword = authViewModel::changePassword,
+                                    onSendPasswordReset = authViewModel::sendPasswordReset,
+                                    onOpenLogin = { openAuth(false) },
+                                    onOpenRegister = { openAuth(true) },
+                                    onOpenProfile = {
+                                        navController.navigate(AppRoutes.ROUTE_PROFILE) { launchSingleTop = true }
+                                    },
+                                    onOpenHelpPosts = {
+                                        navController.navigate(AppRoutes.ROUTE_HELP_POSTS) { launchSingleTop = true }
+                                    },
+                                    onOpenBloodDonation = {
+                                        servicesInitialSubTab = 1
+                                        navigateToTab(AppRoutes.ROUTE_SERVICES)
+                                    },
+                                    onOpenServices = {
+                                        servicesInitialSubTab = 0
+                                        navigateToTab(AppRoutes.ROUTE_SERVICES)
+                                    },
+                                    onOpenHelplines = {
+                                        navController.navigate(AppRoutes.ROUTE_HELPLINES) { launchSingleTop = true }
+                                    },
+                                    onOpenActivities = { navigateToTab(AppRoutes.ROUTE_ACTIVITIES) },
+                                    onOpenNotices = { navigateToTab(AppRoutes.ROUTE_NOTICES) },
+                                    onOpenMessages = {
+                                        if (isLoggedIn) navController.navigate(AppRoutes.ROUTE_MESSAGES) { launchSingleTop = true }
+                                        else openAuth(false)
+                                    },
+                                    onOpenNotifications = {
+                                        navController.navigate(AppRoutes.ROUTE_NOTIFICATIONS) { launchSingleTop = true }
+                                    },
                                     onOpenOrgPortal = {
                                         if (isLoggedIn && isOrgUser) {
-                                            navController.navigate(AppRoutes.ROUTE_ORG_PORTAL)
+                                            navController.navigate(AppRoutes.ROUTE_ORG_PORTAL) { launchSingleTop = true }
+                                        } else if (isLoggedIn) {
+                                            showHomeJoinDialog = true
+                                        } else {
+                                            openAuth(false)
+                                        }
+                                    },
+                                    onOpenJoinApply = {
+                                        if (isLoggedIn) showHomeJoinDialog = true
+                                        else openAuth(true)
+                                    },
+                                    onOpenAdminPanel = {
+                                        if (profile?.isAdminOrAbove == true) {
+                                            navController.navigate(AppRoutes.ROUTE_ADMIN) { launchSingleTop = true }
                                         }
                                     },
                                     onSignOut = {
@@ -645,6 +692,103 @@ private fun MainAppShell(
                                         navigateToTab(AppRoutes.ROUTE_HOME)
                                     }
                                 )
+                            }
+
+                            composable(AppRoutes.ROUTE_HELP_POSTS) {
+                                HelpPostsScreen(
+                                    isLoggedIn = isLoggedIn,
+                                    userProfile = profile,
+                                    orgConfig = orgConfig,
+                                    helpPostsState = helpPostsState,
+                                    onRequireAuth = { reg -> openAuth(reg) },
+                                    onSaveHelpPost = userVm::submitHelpPost,
+                                    onUpdateHelpPostStatus = userVm::updateHelpPostStatus,
+                                    onDeleteHelpPost = userVm::deleteHelpPost,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable(AppRoutes.ROUTE_PROFILE) {
+                                Scaffold(
+                                    containerColor = bg,
+                                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                    topBar = {
+                                        TopAppBar(
+                                            colors = TopAppBarDefaults.topAppBarColors(containerColor = surface),
+                                            title = {
+                                                Text(
+                                                    text = tr("আমার প্রোফাইল", "My Profile"),
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                            },
+                                            navigationIcon = {
+                                                IconButton(
+                                                    onClick = { navController.popBackStack() },
+                                                    modifier = Modifier.testTag("profile_back_btn")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                        contentDescription = tr("পেছনে যান", "Go back")
+                                                    )
+                                                }
+                                            },
+                                            actions = {
+                                                IconButton(
+                                                    onClick = { navigateToTab(AppRoutes.ROUTE_MENU) },
+                                                    modifier = Modifier.testTag("profile_topbar_menu_btn")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Menu,
+                                                        contentDescription = tr("মেনু ও সেটিংস", "Menu & Settings")
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                ) { profilePadding ->
+                                    Box(modifier = Modifier.fillMaxSize().padding(profilePadding)) {
+                                        ProfileScreen(
+                                            isLoggedIn = isLoggedIn,
+                                            userProfileState = userProfileState,
+                                            orgConfig = orgConfig,
+                                            myContributionsState = myContributionsState,
+                                            myJoinApplicationsState = myJoinApplicationsState,
+                                            notificationsEnabled = notificationsEnabled,
+                                            hasSystemPermission = hasSystemPermission,
+                                            onToggleNotifications = ::toggleNotifications,
+                                            onOpenLogin = { openAuth(false) },
+                                            onOpenRegister = { openAuth(true) },
+                                            onUpdateProfile = { name, phone, photo, bg, addr, dob, onErr, onDone ->
+                                                userVm.updateOwnProfile(name, phone, photo, bg, addr, dob, onError = onErr, onSuccess = onDone)
+                                            },
+                                            onSubmitJoinApplication = userVm::submitJoinApplication,
+                                            onDeleteJoinApplication = userVm::deleteMyJoinApplication,
+                                            onOpenAdminPanel = {
+                                                if (profile?.isAdminOrAbove == true) {
+                                                    navController.navigate(AppRoutes.ROUTE_ADMIN)
+                                                }
+                                            },
+                                            hasEmailPasswordProvider = authViewModel.hasEmailPasswordProvider(),
+                                            onChangePassword = authViewModel::changePassword,
+                                            onSendPasswordReset = authViewModel::sendPasswordReset,
+                                            onRetryProfile = userVm::retryProfileSync,
+                                            myMemberRecord = myMemberRecord,
+                                            myVolunteerRecord = myVolunteerRecord,
+                                            onOpenOrgPortal = {
+                                                if (isLoggedIn && isOrgUser) {
+                                                    navController.navigate(AppRoutes.ROUTE_ORG_PORTAL)
+                                                }
+                                            },
+                                            onOpenMenu = {
+                                                navigateToTab(AppRoutes.ROUTE_MENU)
+                                            },
+                                            onSignOut = {
+                                                onSignOut()
+                                                navigateToTab(AppRoutes.ROUTE_HOME)
+                                            }
+                                        )
+                                    }
+                                }
                             }
 
                             composable(AppRoutes.ROUTE_ORG_PORTAL) {

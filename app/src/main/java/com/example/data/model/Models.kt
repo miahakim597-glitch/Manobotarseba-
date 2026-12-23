@@ -402,6 +402,26 @@ data class Beneficiary(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class HelpPost(
+    @DocumentId val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String = "",
+    val title: String = "",
+    val problemDescription: String = "",
+    val contactPhone: String = "",
+    val location: String = "",
+    val category: String = "general",
+    val urgency: String = "urgent",
+    val imageUrl: String = "",
+    val status: String = "open",
+    val organizationId: String = AppConstants.ORGANIZATION_ID,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 fun filterNonNullMap(vararg pairs: Pair<String, Any?>): Map<String, Any> {
     val result = LinkedHashMap<String, Any>()
     for ((k, v) in pairs) {

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Payments
@@ -132,17 +133,15 @@ fun ProfileScreen(
     myMemberRecord: OrgMember? = null,
     myVolunteerRecord: Volunteer? = null,
     onOpenOrgPortal: () -> Unit = {},
+    onOpenMenu: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
-    val isDarkMode by AppPreferences.isDarkMode.collectAsStateWithLifecycle()
-    val appLanguage by AppPreferences.language.collectAsStateWithLifecycle()
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showIdCardDialog by remember { mutableStateOf(false) }
     var showIssueDateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
-    var showChangePasswordDialog by remember { mutableStateOf(false) }
     var joinAppToDelete by remember { mutableStateOf<JoinApplication?>(null) }
 
     val bg = MaterialTheme.colorScheme.background
@@ -190,17 +189,13 @@ fun ProfileScreen(
                 testTag = "profile_register_btn"
             )
             Spacer(modifier = Modifier.height(14.dp))
-            ThemeAndLanguageCard(
-                isDarkMode = isDarkMode,
-                currentLanguage = appLanguage,
-                onToggleDarkMode = { AppPreferences.setDarkMode(context, it) },
-                onSelectLanguage = { AppPreferences.setLanguage(context, it) }
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            NotificationToggleCard(
-                notificationsEnabled = notificationsEnabled,
-                hasSystemPermission = hasSystemPermission,
-                onToggleNotifications = onToggleNotifications
+            AnimatedOutlinedButton(
+                text = tr("মেনু ও অ্যাপ সেটিংস খুলুন", "Open Menu & App Settings"),
+                onClick = onOpenMenu,
+                icon = Icons.Outlined.Menu,
+                accentColor = secondary,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "profile_guest_open_menu_btn"
             )
         }
         return
@@ -652,32 +647,13 @@ fun ProfileScreen(
                     }
 
                     item {
-                        ThemeAndLanguageCard(
-                            isDarkMode = isDarkMode,
-                            currentLanguage = appLanguage,
-                            onToggleDarkMode = { AppPreferences.setDarkMode(context, it) },
-                            onSelectLanguage = { AppPreferences.setLanguage(context, it) }
-                        )
-                    }
-
-                    item {
-                        NotificationToggleCard(
-                            notificationsEnabled = notificationsEnabled,
-                            hasSystemPermission = hasSystemPermission,
-                            onToggleNotifications = onToggleNotifications
-                        )
-                    }
-
-                    item {
-                        AccountSecurityCard(
-                            email = profile.email,
-                            hasPasswordLogin = hasEmailPasswordProvider,
-                            onOpenChangePassword = { showChangePasswordDialog = true },
-                            onSendPasswordReset = {
-                                if (profile.email.isNotBlank()) {
-                                    onSendPasswordReset(profile.email)
-                                }
-                            }
+                        AnimatedOutlinedButton(
+                            text = tr("সেটিংস, পাসওয়ার্ড ও সব ফিচার মেনুতে দেখুন", "Settings, Password & Features in Menu"),
+                            onClick = onOpenMenu,
+                            icon = Icons.Outlined.Menu,
+                            accentColor = primary,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "profile_open_menu_settings_btn"
                         )
                     }
 
@@ -748,17 +724,6 @@ fun ProfileScreen(
                         }
                     }
 
-                    item {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        AnimatedOutlinedButton(
-                            text = tr("লগআউট করুন", "Sign Out"),
-                            onClick = onSignOut,
-                            icon = Icons.AutoMirrored.Outlined.Logout,
-                            accentColor = errorCol,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "logout_btn"
-                        )
-                    }
                 }
 
                 if (showEditDialog) {
@@ -775,19 +740,6 @@ fun ProfileScreen(
                             }
                             onUpdateProfile(name, phone, photo, bg, addr, dob, {}) {
                                 showEditDialog = false
-                            }
-                        }
-                    )
-                }
-
-                if (showChangePasswordDialog) {
-                    ChangePasswordDialog(
-                        userEmail = profile.email,
-                        onDismiss = { showChangePasswordDialog = false },
-                        onSubmit = onChangePassword,
-                        onSendResetEmail = {
-                            if (profile.email.isNotBlank()) {
-                                onSendPasswordReset(profile.email)
                             }
                         }
                     )
@@ -927,7 +879,7 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ThemeAndLanguageCard(
+internal fun ThemeAndLanguageCard(
     isDarkMode: Boolean,
     currentLanguage: String,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -1013,7 +965,7 @@ private fun ThemeAndLanguageCard(
 }
 
 @Composable
-private fun NotificationToggleCard(
+internal fun NotificationToggleCard(
     notificationsEnabled: Boolean,
     hasSystemPermission: Boolean,
     onToggleNotifications: (Boolean) -> Unit
@@ -1245,7 +1197,7 @@ private fun EditProfileDialog(
 }
 
 @Composable
-private fun AccountSecurityCard(
+internal fun AccountSecurityCard(
     email: String,
     hasPasswordLogin: Boolean,
     onOpenChangePassword: () -> Unit,
@@ -1311,7 +1263,7 @@ private fun AccountSecurityCard(
 }
 
 @Composable
-private fun ChangePasswordDialog(
+internal fun ChangePasswordDialog(
     userEmail: String,
     onDismiss: () -> Unit,
     onSubmit: (currentPassword: String, newPassword: String, confirmPassword: String, onResult: (Boolean, String) -> Unit) -> Unit,
